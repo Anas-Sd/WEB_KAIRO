@@ -30,6 +30,14 @@ export function SplashScreen() {
     const cx = size / 2;
     const cy = size / 2;
 
+    // Mathematical coordinates mapped from original 1024px logo
+    const kLeft = cx - 67.5;
+    const kRight = cx + 67.5;
+    const topY = cy - 58.5;
+    const bottomY = cy + 58.5;
+    const waistX = cx;
+    const waistY = cy;
+
     // Sand particles (pure luminous purple & lavender tones only)
     interface Particle {
       x: number;
@@ -53,7 +61,7 @@ export function SplashScreen() {
       const elapsed = (now - startTime) / 1000; // in seconds
       ctx.clearRect(0, 0, size, size);
 
-      // Animation Phase Progressions
+      // Phase Progressions
       // 1. Clock dial spinning & forming: 0.0s -> 1.3s
       const dialProgress = Math.min(Math.max(elapsed / 1.3, 0), 1);
       const dialRotation = elapsed * 1.4 * Math.PI;
@@ -138,22 +146,15 @@ export function SplashScreen() {
       ctx.restore();
 
       // -------------------------------------------------------------
-      // C. Pure Geometric "K" & Hourglass (No Square Enclosure)
+      // C. Unified Geometric "K" + Hourglass (Bridge the Distance)
       // -------------------------------------------------------------
       if (frameProgress > 0) {
         ctx.save();
 
-        const kLeft = cx - 56;
-        const topY = cy - 66;
-        const bottomY = cy + 66;
-        const waistX = cx - 4;
-        const waistY = cy;
-        const armRightX = cx + 58;
-
         // 1. Left Vertical Pillar (K Spine) - metallic frame + green laser stripe
         const spineHeight = (bottomY - topY) * Math.min(frameProgress * 1.4, 1);
 
-        // Dark metallic spine backing
+        // Dark metallic frame backing
         ctx.strokeStyle = "#383742";
         ctx.lineWidth = 5;
         ctx.lineCap = "round";
@@ -168,89 +169,105 @@ export function SplashScreen() {
         ctx.shadowColor = "#00FF9D";
         ctx.shadowBlur = 8;
         ctx.beginPath();
-        ctx.moveTo(kLeft - 2, topY);
-        ctx.lineTo(kLeft - 2, topY + spineHeight);
+        ctx.moveTo(kLeft - 1.5, topY);
+        ctx.lineTo(kLeft - 1.5, topY + spineHeight);
         ctx.stroke();
 
-        // 2. Hourglass Top & Bottom Caps (Narrow caps for the bulbs only, NOT a square box!)
+        // 2. Top and Bottom Structural Rails (Connecting left spine to right wing)
         if (frameProgress > 0.2) {
-          const capProg = Math.min((frameProgress - 0.2) * 1.7, 1);
+          const railProg = Math.min((frameProgress - 0.2) * 1.7, 1);
           ctx.strokeStyle = "#474556";
           ctx.lineWidth = 4;
           ctx.lineCap = "round";
           ctx.shadowBlur = 0;
 
-          const capHalfWidth = 36 * capProg;
-
-          // Top cap across bulb
+          // Top rail: from kLeft to kRight
           ctx.beginPath();
-          ctx.moveTo(cx - capHalfWidth, topY);
-          ctx.lineTo(cx + capHalfWidth, topY);
+          ctx.moveTo(kLeft, topY);
+          ctx.lineTo(kLeft + (kRight - kLeft) * railProg, topY);
           ctx.stroke();
 
-          // Bottom cap across bulb
+          // Bottom rail: from kLeft to kRight
           ctx.beginPath();
-          ctx.moveTo(cx - capHalfWidth, bottomY);
-          ctx.lineTo(cx + capHalfWidth, bottomY);
+          ctx.moveTo(kLeft, bottomY);
+          ctx.lineTo(kLeft + (kRight - kLeft) * railProg, bottomY);
           ctx.stroke();
         }
 
-        // 3. The "K" Diagonal Arms (Meeting at waistX, waistY and branching up-right & down-right)
+        // 3. Hourglass & K Diagonals (Unified Hourglass X meeting all 4 corners)
         if (frameProgress > 0.35) {
           const armProg = Math.min((frameProgress - 0.35) * 1.8, 1);
 
           ctx.strokeStyle = "#5A45FF";
-          ctx.lineWidth = 4.5;
+          ctx.lineWidth = 4;
           ctx.lineCap = "round";
           ctx.shadowColor = "#5A45FF";
           ctx.shadowBlur = 8;
 
-          // Upper K Arm: from waist to top-right
+          // Top-Left Diagonal: connects left spine top directly to waist
+          ctx.beginPath();
+          ctx.moveTo(kLeft, topY);
+          ctx.lineTo(
+            kLeft + (waistX - kLeft) * armProg,
+            topY + (waistY - topY) * armProg
+          );
+          ctx.stroke();
+
+          // Bottom-Left Diagonal: connects left spine bottom directly to waist
+          ctx.beginPath();
+          ctx.moveTo(kLeft, bottomY);
+          ctx.lineTo(
+            kLeft + (waistX - kLeft) * armProg,
+            bottomY + (waistY - bottomY) * armProg
+          );
+          ctx.stroke();
+
+          // Top-Right Diagonal: branches from waist to top-right
           ctx.beginPath();
           ctx.moveTo(waistX, waistY);
           ctx.lineTo(
-            waistX + (armRightX - waistX) * armProg,
+            waistX + (kRight - waistX) * armProg,
             waistY + (topY - waistY) * armProg
           );
           ctx.stroke();
 
-          // Lower K Arm: from waist to bottom-right
+          // Bottom-Right Diagonal: branches from waist to bottom-right
           ctx.beginPath();
           ctx.moveTo(waistX, waistY);
           ctx.lineTo(
-            waistX + (armRightX - waistX) * armProg,
+            waistX + (kRight - waistX) * armProg,
             waistY + (bottomY - waistY) * armProg
           );
           ctx.stroke();
 
-          // Curved Glass Contour Walls (Delicate lavender glass silhouette)
+          // Subtle Curved Glass Silhouette Contours
           ctx.strokeStyle = "rgba(192, 132, 252, 0.45)";
           ctx.lineWidth = 1.6;
           ctx.shadowColor = "#C084FC";
           ctx.shadowBlur = 6;
 
-          // Top left glass wall
+          // Top left glass contour
           ctx.beginPath();
-          ctx.moveTo(cx - 34, topY + 2);
-          ctx.quadraticCurveTo(cx - 24, cy - 30, waistX, waistY);
+          ctx.moveTo(kLeft + 18, topY + 2);
+          ctx.quadraticCurveTo(cx - 24, cy - 28, waistX - 2, waistY);
           ctx.stroke();
 
-          // Top right glass wall
+          // Top right glass contour
           ctx.beginPath();
-          ctx.moveTo(cx + 34, topY + 2);
-          ctx.quadraticCurveTo(cx + 24, cy - 30, waistX + 6, waistY);
+          ctx.moveTo(kRight - 18, topY + 2);
+          ctx.quadraticCurveTo(cx + 24, cy - 28, waistX + 2, waistY);
           ctx.stroke();
 
-          // Bottom left glass wall
+          // Bottom left glass contour
           ctx.beginPath();
-          ctx.moveTo(cx - 34, bottomY - 2);
-          ctx.quadraticCurveTo(cx - 24, cy + 30, waistX, waistY);
+          ctx.moveTo(kLeft + 18, bottomY - 2);
+          ctx.quadraticCurveTo(cx - 24, cy + 28, waistX - 2, waistY);
           ctx.stroke();
 
-          // Bottom right glass wall
+          // Bottom right glass contour
           ctx.beginPath();
-          ctx.moveTo(cx + 34, bottomY - 2);
-          ctx.quadraticCurveTo(cx + 24, cy + 30, waistX + 6, waistY);
+          ctx.moveTo(kRight - 18, bottomY - 2);
+          ctx.quadraticCurveTo(cx + 24, cy + 28, waistX + 2, waistY);
           ctx.stroke();
         }
 
@@ -263,12 +280,12 @@ export function SplashScreen() {
       if (sandActive || sandRatio > 0) {
         ctx.save();
 
-        const glassTopY = cy - 62;
-        const glassWaistY = cy;
-        const glassBottomY = cy + 62;
+        const glassTopY = topY + 4;
+        const glassWaistY = waistY;
+        const glassBottomY = bottomY - 4;
 
-        // 1. Top chamber purple sand (smooth curved fluid draining)
-        const topFillHeight = Math.max(30 * (1 - sandRatio * 0.9), 2);
+        // 1. Top chamber purple sand (smooth fluid draining)
+        const topFillHeight = Math.max(34 * (1 - sandRatio * 0.9), 2);
         const topGrad = ctx.createLinearGradient(cx, glassTopY, cx, glassWaistY);
         topGrad.addColorStop(0, "#7E22CE");
         topGrad.addColorStop(0.5, "#9333EA");
@@ -278,16 +295,16 @@ export function SplashScreen() {
         ctx.shadowColor = "#A855F7";
         ctx.shadowBlur = 12;
         ctx.beginPath();
-        ctx.moveTo(cx - 32, glassTopY + (30 - topFillHeight));
+        ctx.moveTo(cx - 38, glassTopY + (34 - topFillHeight));
         ctx.quadraticCurveTo(
           cx,
-          glassTopY + (30 - topFillHeight) + 6,
-          cx + 32,
-          glassTopY + (30 - topFillHeight)
+          glassTopY + (34 - topFillHeight) + 6,
+          cx + 38,
+          glassTopY + (34 - topFillHeight)
         );
-        ctx.quadraticCurveTo(cx + 18, cy - 18, cx + 4, glassWaistY - 3);
+        ctx.quadraticCurveTo(cx + 20, cy - 18, cx + 4, glassWaistY - 3);
         ctx.lineTo(cx - 4, glassWaistY - 3);
-        ctx.quadraticCurveTo(cx - 18, cy - 18, cx - 32, glassTopY + (30 - topFillHeight));
+        ctx.quadraticCurveTo(cx - 20, cy - 18, cx - 38, glassTopY + (34 - topFillHeight));
         ctx.closePath();
         ctx.fill();
 
@@ -299,7 +316,7 @@ export function SplashScreen() {
           ctx.shadowBlur = 10;
           ctx.beginPath();
           ctx.moveTo(cx, glassWaistY - 3);
-          ctx.lineTo(cx, glassBottomY - 8);
+          ctx.lineTo(cx, glassBottomY - 6);
           ctx.stroke();
 
           // Spawn strictly purple/lavender glowing grains
@@ -317,7 +334,7 @@ export function SplashScreen() {
         }
 
         // 3. Bottom chamber purple sand dune (rising organically)
-        const bottomFillHeight = Math.min(30 * sandRatio, 28);
+        const bottomFillHeight = Math.min(34 * sandRatio, 32);
         const bottomGrad = ctx.createLinearGradient(
           cx,
           glassBottomY - bottomFillHeight,
@@ -332,11 +349,11 @@ export function SplashScreen() {
         ctx.shadowColor = "#C084FC";
         ctx.shadowBlur = 14;
         ctx.beginPath();
-        ctx.moveTo(cx - 36, glassBottomY);
+        ctx.moveTo(cx - 42, glassBottomY);
         ctx.quadraticCurveTo(
           cx,
-          glassBottomY - bottomFillHeight - 5,
-          cx + 36,
+          glassBottomY - bottomFillHeight - 6,
+          cx + 42,
           glassBottomY
         );
         ctx.closePath();
@@ -415,7 +432,7 @@ export function SplashScreen() {
           onClick={() => setIsVisible(false)}
           title="Click to skip"
         >
-          {/* Main Kinetic Canvas: spinning dial, geometric K frame, flowing pure purple sand */}
+          {/* Main Kinetic Canvas */}
           <div className="relative flex items-center justify-center">
             <canvas ref={canvasRef} className="block" />
           </div>
