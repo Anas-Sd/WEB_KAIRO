@@ -71,12 +71,12 @@ export function AppShell({ children }: AppShellProps) {
     window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
-    // Fast 2.5-second background polling while document is active
+    // Background polling fallback (30 seconds) while document is active
     const syncInterval = setInterval(() => {
       if (document.visibilityState === "visible") {
         syncAll();
       }
-    }, 2500);
+    }, 30000);
 
     return () => {
       unsubTasks();

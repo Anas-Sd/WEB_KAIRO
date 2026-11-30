@@ -2,15 +2,21 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, Plus, Layers } from "lucide-react";
+import { X, Plus, Layers, Image as ImageIcon, ImagePlus, Trash2 } from "lucide-react";
 import { TaskList } from "@/types";
 import { ListIconPicker, renderListIcon } from "./ListIconPicker";
+import { processImageFiles } from "@/lib/imageUtils";
 
 interface CreateEditListDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   listToEdit?: TaskList | null;
-  onSave: (name: string, iconName: string, initialItems: string[]) => Promise<void>;
+  onSave: (
+    name: string,
+    iconName: string,
+    initialItems: string[],
+    images: string[]
+  ) => Promise<void>;
 }
 
 export function CreateEditListDialog({
@@ -24,8 +30,11 @@ export function CreateEditListDialog({
   const [iconName, setIconName] = useState("list");
   const [itemInput, setItemInput] = useState("");
   const [initialItems, setInitialItems] = useState<string[]>([]);
+  const [images, setImages] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [isProcessingImages, setIsProcessingImages] = useState(false);
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevOpenRef = useRef(false);
   const prevListIdRef = useRef<string | null | undefined>(undefined);
 
@@ -39,17 +48,19 @@ export function CreateEditListDialog({
         setIconName(listToEdit.iconName);
         setItemInput("");
         setInitialItems([]);
+        setImages(listToEdit.images || []);
       } else {
         setName("");
         setIconName("list");
         setItemInput("");
         setInitialItems([]);
+        setImages([]);
       }
     }
 
     prevOpenRef.current = open;
     prevListIdRef.current = listToEdit?.id ?? null;
-  }, [open, listToEdit?.id]);
+  }, [open, listToEdit?.id, listToEdit]);
 
   const commitItem = () => {
     const trimmed = itemInput.trim();
@@ -66,6 +77,25 @@ export function CreateEditListDialog({
 
   const removeItem = (index: number) => {
     setInitialItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleImageFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setIsProcessingImages(true);
+    try {
+      const processed = await processImageFiles(files);
+      if (processed.length > 0) {
+        setImages((prev) => [...prev, ...processed]);
+      }
+    } finally {
+      setIsProcessingImages(false);
+      e.target.value = "";
+    }
+  };
+
+  const removeImage = (index: number) => {
+    setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSave = async () => {
@@ -85,7 +115,7 @@ export function CreateEditListDialog({
 
     setIsSaving(true);
     try {
-      await onSave(trimmed, iconName, itemsToPass);
+      await onSave(trimmed, iconName, itemsToPass, images);
       onOpenChange(false);
     } finally {
       setIsSaving(false);
@@ -200,6 +230,71 @@ export function CreateEditListDialog({
                 )}
               </div>
             )}
+
+            {/* Attach Images Section (Multiple, Optional) */}
+            <div className="pt-3 border-t border-[#1C1C20]">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#918EA2] uppercase tracking-wider">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                  <span>Attach Images (Optional)</span>
+                </div>
+                {images.length > 0 && (
+                  <span className="text-[11px] font-semibold text-[#C5C0FF] bg-[#5A45FF]/15 border border-[#5A45FF]/30 px-2 py-0.5 rounded-full">
+                    {images.length} {images.length === 1 ? "image" : "images"}
+                  </span>
+                )}
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleImageFiles}
+                className="hidden"
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isProcessingImages}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#161619] border border-[#474556]/40 hover:border-[#C5C0FF] hover:bg-[#1C1C20] text-xs font-semibold text-[#E3E1EC] hover:text-white transition-colors"
+                >
+                  <ImagePlus className="w-4 h-4 text-[#C5C0FF]" />
+                  <span>{isProcessingImages ? "Processing..." : "Add Images"}</span>
+                </button>
+                <span className="text-[11px] text-[#918EA2]">
+                  Select one or multiple photos
+                </span>
+              </div>
+
+              {/* Image Previews Grid */}
+              {images.length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 mt-3 p-2 bg-[#111114] border border-[#1C1C20] rounded-xl max-h-48 overflow-y-auto">
+                  {images.map((img, idx) => (
+                    <div
+                      key={idx}
+                      className="relative group aspect-square rounded-lg overflow-hidden border border-[#1C1C20] bg-black/40"
+                    >
+                      <img
+                        src={img}
+                        alt={`Attachment ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeImage(idx)}
+                        className="absolute top-1 right-1 p-1 rounded-full bg-black/75 hover:bg-[#EF4444] text-white transition-colors opacity-90 group-hover:opacity-100 shadow-md"
+                        title="Remove image"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Action Buttons */}

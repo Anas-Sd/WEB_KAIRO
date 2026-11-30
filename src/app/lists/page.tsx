@@ -1218,11 +1218,11 @@ export default function ListsPage() {
               }
             }}
             listToEdit={listToEdit}
-            onSave={async (name, icon, initialItems) => {
+            onSave={async (name, icon, initialItems, images) => {
               if (listToEdit) {
-                await updateList(userCode, listToEdit.id, name, icon);
+                await updateList(userCode, listToEdit.id, name, icon, images);
               } else {
-                const created = await createList(userCode, name, icon);
+                const created = await createList(userCode, name, icon, images);
                 if (created && initialItems && initialItems.length > 0) {
                   await createMultipleItems(userCode, created.id, initialItems, null);
                 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   Check,
@@ -13,11 +13,15 @@ import {
   FolderTree,
   Trash2,
   GripVertical,
+  Image as ImageIcon,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
 import { ParentListItemCard } from "./ParentListItemCard";
+import { useAuthStore } from "@/store/useAuthStore";
+import { useListStore } from "@/store/useListStore";
+import { processImageFiles } from "@/lib/imageUtils";
 
 export interface ListItemRowProps {
   item: ListItem;
@@ -64,6 +68,19 @@ export function ListItemRow({
   }, [item.isCompleted]);
 
   const hasSubtasks = !!(subtaskStats && subtaskStats.total > 0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const userCode = useAuthStore((s) => s.user?.code) || item.userCode;
+  const { attachImagesToItem } = useListStore();
+
+  const handleAttachImages = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const newImages = await processImageFiles(files);
+    if (newImages.length > 0 && userCode) {
+      await attachImagesToItem(userCode, item.id, newImages);
+    }
+    e.target.value = "";
+  };
 
   const handleCheckboxClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -218,8 +235,8 @@ export function ListItemRow({
             </div>
           )}
 
-          {/* Subtitle row: Notes snippet & Target date */}
-          {(item.notes || item.targetDate) && (
+          {/* Subtitle row: Notes snippet & Target date & Image attachments */}
+          {(item.notes || item.targetDate || (item.images && item.images.length > 0)) && (
             <div className="flex items-center gap-2.5 mt-0.5 text-[11px] text-[#918EA2] truncate">
               {item.notes && (
                 <span className="truncate max-w-[240px] text-[#918EA2]/80">
@@ -230,6 +247,12 @@ export function ListItemRow({
                 <span className="inline-flex items-center gap-1 text-[#C5C0FF] shrink-0">
                   <Calendar className="w-3 h-3" />
                   {item.targetDate}
+                </span>
+              )}
+              {item.images && item.images.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-[10px] text-[#C5C0FF] bg-[#5A45FF]/15 border border-[#5A45FF]/30 px-1.5 py-0.5 rounded-md shrink-0">
+                  <ImageIcon className="w-2.5 h-2.5" />
+                  <span>{item.images.length}</span>
                 </span>
               )}
             </div>
@@ -256,6 +279,15 @@ export function ListItemRow({
             <ChevronRight className="w-3.5 h-3.5 text-[#C5C0FF]" />
           </button>
         )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/*"
+          onChange={handleAttachImages}
+          className="hidden"
+        />
 
         {/* 3-dots Menu */}
         <DropdownMenu.Root>
@@ -290,6 +322,14 @@ export function ListItemRow({
               >
                 <Edit2 className="w-3.5 h-3.5 text-[#68DBA9]" />
                 <span>Edit</span>
+              </DropdownMenu.Item>
+
+              <DropdownMenu.Item
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                <span>Attach Images</span>
               </DropdownMenu.Item>
 
               <DropdownMenu.Item

@@ -207,9 +207,30 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         return;
       }
 
-      const tasks = (data || [])
+      const fetchedTasks = (data || [])
         .filter((row: TaskDto) => !row.id.startsWith("sys_") && row.title !== "__SYSTEM_RECENT_TONES__")
         .map(dtoToTask);
+
+      const currentTasks = get().tasks;
+      const currentMap = new Map(currentTasks.map((t) => [t.id, t]));
+
+      // Merge: preserve local optimistic updates if local updatedAt is newer than server record
+      const mergedTasks = fetchedTasks.map((serverTask) => {
+        const local = currentMap.get(serverTask.id);
+        if (local && (local.updatedAt || 0) > (serverTask.updatedAt || 0)) {
+          return local;
+        }
+        return serverTask;
+      });
+
+      // Preserve newly created local tasks not yet returned by server
+      for (const local of currentTasks) {
+        if (!mergedTasks.some((t) => t.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+          mergedTasks.push(local);
+        }
+      }
+
+      const tasks = mergedTasks;
 
       // Extract unique recent tones
       const tonesMap = new Map<string, ToneOption>();
@@ -274,6 +295,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
             }
           } else if (payload.eventType === "UPDATE") {
             const updated = dtoToTask(payload.new as TaskDto);
+            const currentTasks = get().tasks;
+            const existing = currentTasks.find((t) => t.id === updated.id);
+            if (existing && (existing.updatedAt || 0) > (updated.updatedAt || 0)) {
+              return;
+            }
             set({
               tasks: currentTasks.map((t) => (t.id === updated.id ? updated : t)),
             });
@@ -513,15 +539,15 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       },
     });
 
-    // Batch update affected tasks in Supabase
+    // Batch update affected tasks in Supabase concurrently
     const changed = updatedTasks.filter((t) => {
       const orig = prevSnapshot.find((p) => p.id === t.id);
-      return !orig || orig.isCompleted !== t.isCompleted || orig.completedAt !== t.completedAt;
+      return !orig || orig.isCompleted !== t.isCompleted || orig.completedAt !== t.completedAt || orig.dueDate !== t.dueDate || orig.updatedAt !== t.updatedAt;
     });
 
-    for (const t of changed) {
-      await supabase.from("tasks").update(taskToDto(t, userCode)).eq("id", t.id);
-    }
+    await Promise.all(
+      changed.map((t) => supabase.from("tasks").update(taskToDto(t, userCode)).eq("id", t.id))
+    );
   },
 
   deleteTask: async (userCode: string, taskId: string, cascade: boolean) => {

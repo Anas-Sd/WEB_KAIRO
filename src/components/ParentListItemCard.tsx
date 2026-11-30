@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   Check,
@@ -11,10 +11,14 @@ import {
   FolderTree,
   Trash2,
   GripVertical,
+  Image as ImageIcon,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
+import { useAuthStore } from "@/store/useAuthStore";
+import { useListStore } from "@/store/useListStore";
+import { processImageFiles } from "@/lib/imageUtils";
 
 export interface ParentListItemCardProps {
   item: ListItem;
@@ -55,6 +59,19 @@ export function ParentListItemCard({
 }: ParentListItemCardProps) {
   const [isAnimating, setIsAnimating] = useState(false);
   const [localCompleted, setLocalCompleted] = useState(item.isCompleted);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const userCode = useAuthStore((s) => s.user?.code) || item.userCode;
+  const { attachImagesToItem } = useListStore();
+
+  const handleAttachImages = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const newImages = await processImageFiles(files);
+    if (newImages.length > 0 && userCode) {
+      await attachImagesToItem(userCode, item.id, newImages);
+    }
+    e.target.value = "";
+  };
 
   React.useEffect(() => {
     setLocalCompleted(item.isCompleted);
@@ -193,6 +210,15 @@ export function ParentListItemCard({
 
         {/* 3-dots Menu Button */}
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            onChange={handleAttachImages}
+            className="hidden"
+          />
+
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
@@ -216,6 +242,13 @@ export function ParentListItemCard({
                 >
                   <Info className="w-3.5 h-3.5 text-[#C5C0FF]" />
                   <span>Details</span>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none transition-colors"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                  <span>Attach Images</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                   onClick={() => onAddSubtasks(item)}

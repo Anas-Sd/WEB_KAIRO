@@ -25,12 +25,21 @@ interface ListStoreState {
   lockListAgain: (listId: string) => void;
   isListLocked: (listId: string) => boolean;
 
+  // List & Item Image Attachments
+  listImages: Record<string, string[]>;
+  fetchListImages: (userCode: string) => Promise<void>;
+  setListImages: (userCode: string, listId: string, images: string[]) => Promise<void>;
+  attachImagesToList: (userCode: string, listId: string, newImages: string[]) => Promise<void>;
+  removeImageFromList: (userCode: string, listId: string, imageIndex: number) => Promise<void>;
+  attachImagesToItem: (userCode: string, itemId: string, newImages: string[]) => Promise<void>;
+  removeImageFromItem: (userCode: string, itemId: string, imageIndex: number) => Promise<void>;
+
   // Actions
   fetchLists: (userCode: string) => Promise<void>;
   fetchItems: (userCode: string) => Promise<void>;
   subscribeRealtime: (userCode: string) => () => void;
-  createList: (userCode: string, name: string, iconName: string) => Promise<TaskList | null>;
-  updateList: (userCode: string, id: string, name: string, iconName: string) => Promise<void>;
+  createList: (userCode: string, name: string, iconName: string, images?: string[]) => Promise<TaskList | null>;
+  updateList: (userCode: string, id: string, name: string, iconName: string, images?: string[]) => Promise<void>;
   deleteList: (userCode: string, id: string) => Promise<void>;
   batchDeleteLists: (userCode: string, listIds: string[]) => Promise<void>;
   reorderLists: (userCode: string, reorderedLists: TaskList[]) => Promise<void>;
@@ -135,7 +144,47 @@ function listDomainToDto(list: TaskList): TaskListDto {
   };
 }
 
+const IMAGES_MARKER = "\n__IMAGES__:";
+
+function parseNotesAndImages(rawNotes: string | null | undefined): { notes: string | null; images: string[] } {
+  if (!rawNotes) return { notes: null, images: [] };
+  const idx = rawNotes.indexOf(IMAGES_MARKER);
+  if (idx !== -1) {
+    const cleanNotes = rawNotes.slice(0, idx).trim() || null;
+    const jsonStr = rawNotes.slice(idx + IMAGES_MARKER.length).trim();
+    let images: string[] = [];
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed)) {
+        images = parsed.filter((x) => typeof x === "string");
+      }
+    } catch {}
+    return { notes: cleanNotes, images };
+  }
+  if (rawNotes.startsWith("__IMAGES__:")) {
+    const jsonStr = rawNotes.slice("__IMAGES__:".length).trim();
+    let images: string[] = [];
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed)) {
+        images = parsed.filter((x) => typeof x === "string");
+      }
+    } catch {}
+    return { notes: null, images };
+  }
+  return { notes: rawNotes, images: [] };
+}
+
+function serializeNotesAndImages(notes: string | null | undefined, images?: string[] | null): string | null {
+  const cleanNotes = notes ? notes.trim() : "";
+  if (!images || images.length === 0) {
+    return cleanNotes || null;
+  }
+  return (cleanNotes ? cleanNotes + IMAGES_MARKER : "__IMAGES__:") + JSON.stringify(images);
+}
+
 function dtoItemToDomain(dto: ListItemDto): ListItem {
+  const { notes, images } = parseNotesAndImages(dto.notes);
   return {
     id: dto.id,
     userCode: dto.user_code,
@@ -143,7 +192,7 @@ function dtoItemToDomain(dto: ListItemDto): ListItem {
     parentId: dto.parent_id ?? null,
     title: dto.title,
     iconName: dto.icon_name || "list",
-    notes: dto.notes ?? null,
+    notes: notes,
     targetDate: dto.target_date ?? null,
     targetDateMillis: dto.target_date_millis ?? null,
     isCompleted: dto.is_completed ?? false,
@@ -151,6 +200,7 @@ function dtoItemToDomain(dto: ListItemDto): ListItem {
     completedAt: dto.completed_at ?? null,
     createdAt: dto.created_at ?? Date.now(),
     updatedAt: dto.updated_at ?? Date.now(),
+    images: images,
   };
 }
 
@@ -162,7 +212,7 @@ function itemDomainToDto(item: ListItem): ListItemDto {
     parent_id: item.parentId,
     title: item.title,
     icon_name: item.iconName,
-    notes: item.notes,
+    notes: serializeNotesAndImages(item.notes, item.images),
     target_date: item.targetDate,
     target_date_millis: item.targetDateMillis,
     is_completed: item.isCompleted,
@@ -202,6 +252,121 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   completedSectionExpanded: true,
   lockedListPins: {},
   unlockedListIds: new Set<string>(),
+  listImages: {},
+
+  fetchListImages: async (userCode: string) => {
+    if (!userCode) return;
+    try {
+      if (typeof window !== "undefined") {
+        const local = localStorage.getItem(`kairo_list_images_${userCode}`);
+        if (local) {
+          try {
+            const parsed = JSON.parse(local);
+            if (parsed && typeof parsed === "object") {
+              set({ listImages: parsed });
+              set((state) => ({
+                lists: state.lists.map((l) => ({
+                  ...l,
+                  images: parsed[l.id] || l.images || [],
+                })),
+              }));
+            }
+          } catch {}
+        }
+      }
+
+      const configId = `sys_kairo_list_images_${userCode}`;
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("notes")
+        .eq("id", configId)
+        .maybeSingle();
+
+      if (!error && data && data.notes) {
+        try {
+          const parsed = JSON.parse(data.notes);
+          if (parsed && typeof parsed === "object") {
+            set({ listImages: parsed });
+            if (typeof window !== "undefined") {
+              localStorage.setItem(`kairo_list_images_${userCode}`, JSON.stringify(parsed));
+            }
+            set((state) => ({
+              lists: state.lists.map((l) => ({
+                ...l,
+                images: parsed[l.id] || l.images || [],
+              })),
+            }));
+          }
+        } catch {}
+      }
+    } catch (e) {
+      console.error("Error fetching list images:", e);
+    }
+  },
+
+  setListImages: async (userCode: string, listId: string, images: string[]) => {
+    if (!userCode || !listId) return;
+    const current = { ...get().listImages, [listId]: images };
+    set({ listImages: current });
+    if (typeof window !== "undefined") {
+      localStorage.setItem(`kairo_list_images_${userCode}`, JSON.stringify(current));
+    }
+    set((state) => ({
+      lists: state.lists.map((l) => (l.id === listId ? { ...l, images } : l)),
+    }));
+
+    try {
+      const configId = `sys_kairo_list_images_${userCode}`;
+      const payload = {
+        id: configId,
+        user_code: userCode,
+        title: "__SYSTEM_LIST_IMAGES__",
+        notes: JSON.stringify(current),
+        due_date: "2099-01-01",
+        due_time: "12:00",
+        section: "TODAY",
+        is_completed: false,
+        updated_at: Date.now(),
+      };
+      await supabase.from("tasks").upsert(payload, { onConflict: "id" });
+    } catch (e) {
+      console.error("Error saving list images to cloud:", e);
+    }
+  },
+
+  attachImagesToList: async (userCode: string, listId: string, newImages: string[]) => {
+    if (!userCode || !listId || !newImages || newImages.length === 0) return;
+    const currentList = get().lists.find((l) => l.id === listId);
+    const existing = currentList?.images || get().listImages[listId] || [];
+    const combined = [...existing, ...newImages];
+    await get().setListImages(userCode, listId, combined);
+  },
+
+  removeImageFromList: async (userCode: string, listId: string, imageIndex: number) => {
+    if (!userCode || !listId) return;
+    const currentList = get().lists.find((l) => l.id === listId);
+    const existing = currentList?.images || get().listImages[listId] || [];
+    const updated = existing.filter((_, idx) => idx !== imageIndex);
+    await get().setListImages(userCode, listId, updated);
+  },
+
+  attachImagesToItem: async (userCode: string, itemId: string, newImages: string[]) => {
+    if (!userCode || !itemId || !newImages || newImages.length === 0) return;
+    const currentItem = get().items.find((i) => i.id === itemId);
+    if (!currentItem) return;
+    const existing = currentItem.images || [];
+    const combined = [...existing, ...newImages];
+    await get().updateItem(userCode, itemId, { images: combined });
+  },
+
+  removeImageFromItem: async (userCode: string, itemId: string, imageIndex: number) => {
+    if (!userCode || !itemId) return;
+    const currentItem = get().items.find((i) => i.id === itemId);
+    if (!currentItem) return;
+    const existing = currentItem.images || [];
+    const updated = existing.filter((_, idx) => idx !== imageIndex);
+    await get().updateItem(userCode, itemId, { images: updated });
+  },
 
   fetchListPins: async (userCode: string) => {
     if (!userCode) return;
@@ -320,7 +485,29 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         set({ error: error.message, isLoading: false });
         return;
       }
-      set({ lists: (data || []).map(dtoListToDomain), isLoading: false });
+      const fetchedLists = (data || []).map(dtoListToDomain);
+      const currentLists = get().lists;
+      const currentMap = new Map(currentLists.map((l) => [l.id, l]));
+      const mergedLists = fetchedLists.map((serverList) => {
+        const local = currentMap.get(serverList.id);
+        if (local && (local.updatedAt || 0) > (serverList.updatedAt || 0)) {
+          return local;
+        }
+        return serverList;
+      });
+      for (const local of currentLists) {
+        if (!mergedLists.some((l) => l.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+          mergedLists.push(local);
+        }
+      }
+      const allListImages = get().listImages;
+      const finalLists = mergedLists.map((l) => ({
+        ...l,
+        images: l.images && l.images.length > 0 ? l.images : (allListImages[l.id] || []),
+      }));
+      set({ lists: finalLists, isLoading: false });
+      // Also fetch latest cloud list images
+      get().fetchListImages(userCode);
     } catch (err: unknown) {
       set({
         error: err instanceof Error ? err.message : "Failed to load lists",
@@ -342,7 +529,22 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         console.error("Failed to load list items:", error);
         return;
       }
-      set({ items: (data || []).map(dtoItemToDomain) });
+      const fetchedItems = (data || []).map(dtoItemToDomain);
+      const currentItems = get().items;
+      const currentMap = new Map(currentItems.map((i) => [i.id, i]));
+      const mergedItems = fetchedItems.map((serverItem) => {
+        const local = currentMap.get(serverItem.id);
+        if (local && (local.updatedAt || 0) > (serverItem.updatedAt || 0)) {
+          return local;
+        }
+        return serverItem;
+      });
+      for (const local of currentItems) {
+        if (!mergedItems.some((i) => i.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+          mergedItems.push(local);
+        }
+      }
+      set({ items: mergedItems });
     } catch (err) {
       console.error("Error loading items:", err);
     }
@@ -370,6 +572,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
             }
           } else if (payload.eventType === "UPDATE") {
             const updated = dtoListToDomain(payload.new as TaskListDto);
+            const existing = current.find((l) => l.id === updated.id);
+            if (existing && (existing.updatedAt || 0) > (updated.updatedAt || 0)) {
+              return;
+            }
             set({ lists: current.map((l) => (l.id === updated.id ? updated : l)) });
           } else if (payload.eventType === "DELETE") {
             const deletedId = (payload.old as { id: string })?.id;
@@ -400,6 +606,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
             }
           } else if (payload.eventType === "UPDATE") {
             const updated = dtoItemToDomain(payload.new as ListItemDto);
+            const existing = current.find((i) => i.id === updated.id);
+            if (existing && (existing.updatedAt || 0) > (updated.updatedAt || 0)) {
+              return;
+            }
             set({ items: current.map((i) => (i.id === updated.id ? updated : i)) });
           } else if (payload.eventType === "DELETE") {
             const deletedId = (payload.old as { id: string })?.id;
@@ -444,10 +654,11 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     };
   },
 
-  createList: async (userCode: string, name: string, iconName: string) => {
+  createList: async (userCode: string, name: string, iconName: string, images?: string[]) => {
     const trimmed = name.trim();
     if (!trimmed) return null;
     const now = Date.now();
+    const listImages = images || [];
     const newList: TaskList = {
       id: crypto.randomUUID(),
       userCode,
@@ -456,22 +667,27 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       position: get().lists.length,
       createdAt: now,
       updatedAt: now,
+      images: listImages,
     };
 
     set((state) => ({ lists: [...state.lists, newList] }));
 
     await supabase.from("task_lists").insert(listDomainToDto(newList));
+
+    if (listImages.length > 0) {
+      await get().setListImages(userCode, newList.id, listImages);
+    }
     return newList;
   },
 
-  updateList: async (userCode: string, id: string, name: string, iconName: string) => {
+  updateList: async (userCode: string, id: string, name: string, iconName: string, images?: string[]) => {
     const trimmed = name.trim();
     if (!trimmed) return;
     const now = Date.now();
 
     set((state) => ({
       lists: state.lists.map((l) =>
-        l.id === id ? { ...l, name: trimmed, iconName, updatedAt: now } : l
+        l.id === id ? { ...l, name: trimmed, iconName, updatedAt: now, ...(images !== undefined ? { images } : {}) } : l
       ),
     }));
 
@@ -479,6 +695,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .from("task_lists")
       .update({ name: trimmed, icon_name: iconName, updated_at: now })
       .eq("id", id);
+
+    if (images !== undefined) {
+      await get().setListImages(userCode, id, images);
+    }
   },
 
   deleteList: async (userCode: string, id: string) => {
@@ -802,16 +1022,18 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .map((id) => byId.get(id))
       .filter(Boolean) as ListItem[];
 
-    for (const c of changedItems) {
-      await supabase
-        .from("list_items")
-        .update({
-          is_completed: c.isCompleted,
-          completed_at: c.completedAt,
-          updated_at: c.updatedAt,
-        })
-        .eq("id", c.id);
-    }
+    await Promise.all(
+      changedItems.map((c) =>
+        supabase
+          .from("list_items")
+          .update({
+            is_completed: c.isCompleted,
+            completed_at: c.completedAt,
+            updated_at: c.updatedAt,
+          })
+          .eq("id", c.id)
+      )
+    );
   },
 
   deleteItem: async (userCode: string, itemId: string, cascade: boolean) => {

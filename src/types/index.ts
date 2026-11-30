@@ -79,6 +79,7 @@ export interface TaskList {
   position: number;
   createdAt: number;
   updatedAt: number;
+  images?: string[];
 }
 
 export interface TaskListDto {
@@ -106,6 +107,7 @@ export interface ListItem {
   completedAt: number | null;
   createdAt: number;
   updatedAt: number;
+  images?: string[];
 }
 
 export interface ListItemDto {
