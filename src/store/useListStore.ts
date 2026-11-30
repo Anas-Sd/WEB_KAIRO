@@ -874,14 +874,30 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       targetDate: targetDate || null,
       targetDateMillis: targetDateMillis || null,
       isCompleted: false,
-      position: get().items.filter((i) => i.listId === listId && i.parentId === parentId).length,
+      position: 0,
       completedAt: null,
       createdAt: now,
       updatedAt: now,
     };
 
-    set((state) => ({ items: [...state.items, newItem] }));
+    // LIFO: prepend new item at position 0, shift all existing same-scope items up
+    set((state) => ({
+      items: state.items.map((i) =>
+        i.listId === listId && i.parentId === parentId && !i.isCompleted
+          ? { ...i, position: i.position + 1 }
+          : i
+      ).concat(newItem),
+    }));
+    // Persist position bumps + new item
+    const sameScope = get().items.filter((i) => i.listId === listId && i.parentId === parentId && i.id !== newItem.id);
     await supabase.from("list_items").insert(itemDomainToDto(newItem));
+    if (sameScope.length > 0) {
+      await Promise.all(
+        sameScope.map((i) =>
+          supabase.from("list_items").update({ position: i.position }).eq("id", i.id)
+        )
+      );
+    }
     return newItem;
   },
 
