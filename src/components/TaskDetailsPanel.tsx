@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef, useCallback } from "react";
 import { format } from "date-fns";
 import {
   X,
@@ -17,10 +17,12 @@ import {
   Trash2,
   CalendarCheck,
   AlertCircle,
+  ImagePlus,
 } from "lucide-react";
 import { Task } from "@/types";
 import { formatRemainingTime, calculateTriggerMillis, formatDisplayDate, calculateNextRepeatDueDate } from "@/lib/dateUtils";
 import { useTaskStore } from "@/store/useTaskStore";
+import { useAuthStore } from "@/store/useAuthStore";
 
 interface TaskDetailsPanelProps {
   task: Task | null;
@@ -42,7 +44,10 @@ export function TaskDetailsPanel({
   onSnooze,
 }: TaskDetailsPanelProps) {
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
-  const { tasks } = useTaskStore();
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { tasks, attachImagesToTask, removeTaskImage } = useTaskStore();
+  const userCode = useAuthStore((s) => s.user?.code || "");
 
   const recurrenceSnapshots = React.useMemo(() => {
     if (!task) return [];
@@ -52,7 +57,23 @@ export function TaskDetailsPanel({
   }, [task, tasks]);
   const isRepeating = !!task?.repeatType && task?.repeatType !== "NONE";
 
+  const handleAttachImages = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length || !task) return;
+    e.target.value = "";
+    const toBase64 = (f: File) => new Promise<string>((res, rej) => {
+      const reader = new FileReader();
+      reader.onload = () => res(reader.result as string);
+      reader.onerror = rej;
+      reader.readAsDataURL(f);
+    });
+    const base64s = await Promise.all(files.map(toBase64));
+    await attachImagesToTask(userCode, task.id, base64s);
+  }, [task, userCode, attachImagesToTask]);
+
   if (!isOpen || !task) return null;
+
+  const images = task.images || [];
 
   const now = Date.now();
   const triggerMillis = calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis);
@@ -348,7 +369,79 @@ export function TaskDetailsPanel({
               </div>
             </div>
           )}
+
+          {/* Task Images Section */}
+          <div className="p-4 bg-[#111114] border border-[#1C1C20] rounded-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#918EA2] uppercase tracking-wider">
+                <ImagePlus className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                <span>Attached Images ({images.length})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 text-xs text-[#C5C0FF] hover:text-white font-medium transition-colors cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*"
+              onChange={handleAttachImages}
+              className="hidden"
+            />
+            {images.length > 0 ? (
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                {images.map((img, idx) => (
+                  <div
+                    key={idx}
+                    className="relative group aspect-square rounded-lg overflow-hidden border border-[#1C1C20] bg-black/40 cursor-pointer"
+                    onClick={() => setLightboxIndex(idx)}
+                  >
+                    <img
+                      src={img}
+                      alt={`Task image ${idx + 1}`}
+                      className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); removeTaskImage(userCode, task.id, idx); }}
+                      className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <X className="w-3 h-3 text-white" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#918EA2] italic">No images attached.</p>
+            )}
+          </div>
         </div>
+
+        {/* Lightbox */}
+        {lightboxIndex !== null && images[lightboxIndex] && (
+          <div
+            className="fixed inset-0 z-[200] bg-black/90 flex items-center justify-center"
+            onClick={() => setLightboxIndex(null)}
+          >
+            <img
+              src={images[lightboxIndex]}
+              className="max-w-[90vw] max-h-[90vh] rounded-xl object-contain"
+              alt="Task image fullscreen"
+            />
+            <button
+              className="absolute top-4 right-4 p-2 bg-black/60 rounded-full"
+              onClick={() => setLightboxIndex(null)}
+            >
+              <X className="w-5 h-5 text-white" />
+            </button>
+          </div>
+        )}
 
         {/* Bottom Actions Bar */}
         <div className="p-4 border-t border-[#1C1C20] bg-[#0C0C0F] shrink-0 space-y-2">

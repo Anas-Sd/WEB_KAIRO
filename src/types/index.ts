@@ -22,6 +22,7 @@ export interface Task {
   location: string | null;       // Display-only on web
   attachmentName: string | null;
   attachmentUri: string | null;
+  images?: string[];          // base64 encoded image strings
   isCompleted: boolean;
   section: 'OVERDUE' | 'TODAY' | 'UPCOMING' | 'COMPLETED';
   createdAt: number;

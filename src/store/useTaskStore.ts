@@ -83,13 +83,43 @@ interface TaskStoreState {
   clearFilters: () => void;
   setUndoAction: (undo: { message: string; run: () => Promise<void> } | null) => void;
   executeUndo: () => Promise<void>;
+  attachImagesToTask: (userCode: string, taskId: string, newImages: string[]) => Promise<void>;
+  removeTaskImage: (userCode: string, taskId: string, index: number) => Promise<void>;
+}
+
+const TASK_IMAGES_MARKER = "\n__IMAGES__:";
+
+function parseTaskNotesAndImages(rawNotes: string | null | undefined): { notes: string | null; images: string[] } {
+  if (!rawNotes) return { notes: null, images: [] };
+  const idx = rawNotes.indexOf(TASK_IMAGES_MARKER);
+  if (idx !== -1) {
+    const cleanNotes = rawNotes.slice(0, idx).trim() || null;
+    const jsonStr = rawNotes.slice(idx + TASK_IMAGES_MARKER.length).trim();
+    let images: string[] = [];
+    try { images = JSON.parse(jsonStr).filter((x: unknown) => typeof x === "string"); } catch {}
+    return { notes: cleanNotes, images };
+  }
+  if (rawNotes.startsWith("__IMAGES__:")) {
+    const jsonStr = rawNotes.slice("__IMAGES__:".length).trim();
+    let images: string[] = [];
+    try { images = JSON.parse(jsonStr).filter((x: unknown) => typeof x === "string"); } catch {}
+    return { notes: null, images };
+  }
+  return { notes: rawNotes, images: [] };
+}
+
+function serializeTaskNotesAndImages(notes: string | null | undefined, images?: string[] | null): string | null {
+  const cleanNotes = notes?.trim() || null;
+  if (!images || images.length === 0) return cleanNotes;
+  return (cleanNotes ? cleanNotes + TASK_IMAGES_MARKER : "__IMAGES__:") + JSON.stringify(images);
 }
 
 function dtoToTask(dto: TaskDto): Task {
+  const { notes, images } = parseTaskNotesAndImages(dto.notes);
   return {
     id: dto.id,
     title: dto.title,
-    notes: dto.notes ?? null,
+    notes: notes,
     priority: (dto.priority as Priority) || "LOW",
     dueDate: dto.due_date || "Today",
     dueDateMillis: dto.due_date_millis ?? null,
@@ -97,6 +127,7 @@ function dtoToTask(dto: TaskDto): Task {
     location: dto.location ?? null,
     attachmentName: dto.attachment_name ?? null,
     attachmentUri: dto.attachment_uri ?? null,
+    images: images,
     isCompleted: dto.is_completed ?? false,
     section: (dto.section as any) || "TODAY",
     createdAt: dto.created_at ?? Date.now(),
@@ -122,7 +153,7 @@ function taskToDto(task: Task, userCode: string): TaskDto {
     id: task.id,
     user_code: userCode,
     title: task.title,
-    notes: task.notes,
+    notes: serializeTaskNotesAndImages(task.notes, task.images),
     priority: task.priority,
     due_date: task.dueDate,
     due_date_millis: task.dueDateMillis,
@@ -958,5 +989,34 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       await undo.run();
       set({ undoAction: null });
     }
+  },
+
+  attachImagesToTask: async (userCode: string, taskId: string, newImages: string[]) => {
+    if (!userCode || !taskId || !newImages || newImages.length === 0) return;
+    const task = get().tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const combined = [...(task.images || []), ...newImages];
+    const updatedNotes = serializeTaskNotesAndImages(task.notes, combined);
+    const now = Date.now();
+    set((state) => ({
+      tasks: state.tasks.map((t) =>
+        t.id === taskId ? { ...t, images: combined, notes: task.notes, updatedAt: now } : t
+      ),
+    }));
+    await supabase.from("tasks").update({ notes: updatedNotes, updated_at: now }).eq("id", taskId);
+  },
+
+  removeTaskImage: async (userCode: string, taskId: string, index: number) => {
+    const task = get().tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const updated = (task.images || []).filter((_, i) => i !== index);
+    const updatedNotes = serializeTaskNotesAndImages(task.notes, updated);
+    const now = Date.now();
+    set((state) => ({
+      tasks: state.tasks.map((t) =>
+        t.id === taskId ? { ...t, images: updated, notes: task.notes, updatedAt: now } : t
+      ),
+    }));
+    await supabase.from("tasks").update({ notes: updatedNotes, updated_at: now }).eq("id", taskId);
   },
 }));
