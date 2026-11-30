@@ -103,7 +103,7 @@ export function ListCard({
                 ? "Locked with PIN"
                 : totalItems === 0
                 ? "No items yet"
-                : `${completedItems}/${totalItems} completed`}
+                : `${completedItems}/${totalItems} completed · ${percent}%`}
             </span>
           </div>
         </div>
@@ -185,23 +185,6 @@ export function ListCard({
         </DropdownMenu.Root>
       </div>
 
-      {/* Progress Bar & percentage */}
-      <div className="mt-4 pt-2 border-t border-[#1C1C20]/80">
-        <div className="flex items-center justify-between text-[11px] text-[#918EA2] mb-1.5">
-          <span>{isLocked ? "Protected" : "Progress"}</span>
-          <span className="font-semibold text-white">{isLocked ? "🔒" : `${percent}%`}</span>
-        </div>
-        <div className="w-full h-1.5 rounded-full bg-[#111114] overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${
-              isLocked
-                ? "bg-[#5A45FF]/40 w-full"
-                : "bg-gradient-to-r from-[#5A45FF] to-[#68DBA9]"
-            }`}
-            style={isLocked ? {} : { width: `${percent}%` }}
-          />
-        </div>
-      </div>
     </div>
   );
 }

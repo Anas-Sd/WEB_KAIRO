@@ -809,7 +809,7 @@ export default function ListsPage() {
                         {currentList?.name}
                       </h2>
                       <span className="text-[11px] text-[#918EA2]">
-                        {currentStats?.completed || 0}/{currentStats?.total || 0} completed
+                        {currentStats?.completed || 0}/{currentStats?.total || 0} completed{currentStats && currentStats.total > 0 ? ` · ${currentPercent}%` : ""}
                       </span>
                     </div>
                   </div>
@@ -955,14 +955,6 @@ export default function ListsPage() {
                       </DropdownMenu.Portal>
                     </DropdownMenu.Root>
                   </div>
-                </div>
-
-                {/* Progress bar */}
-                <div className="w-full h-1 bg-[#161619] rounded-full overflow-hidden mt-3">
-                  <div
-                    className="h-full bg-gradient-to-r from-[#5A45FF] to-[#68DBA9] transition-all duration-300"
-                    style={{ width: `${currentPercent}%` }}
-                  />
                 </div>
 
                 {!currentList || !isListLocked(currentList.id) ? (

@@ -186,7 +186,7 @@ export function ParentListItemCard({
               {item.title}
             </h3>
             <p className="text-xs text-[#918EA2] mt-0.5 font-normal">
-              {completedSubtasks}/{totalSubtasks} completed
+              {completedSubtasks}/{totalSubtasks} completed · {percentage}%
             </p>
             {breadcrumbPath && breadcrumbPath.length > 0 && (
               <div
@@ -285,23 +285,6 @@ export function ParentListItemCard({
         </div>
       </div>
 
-      {/* Bottom Progress Row & Bar (Matching Pic 1) */}
-      <div className="mt-3.5 pt-2.5 border-t border-[#1C1C20]/60">
-        <div className="flex items-center justify-between text-[11px] text-[#918EA2] mb-1.5 font-medium">
-          <span>Progress</span>
-          <span className={percentage === 100 ? "text-[#68DBA9] font-bold" : "text-[#E3E1EC] font-semibold"}>
-            {percentage}%
-          </span>
-        </div>
-        <div className="w-full h-1.5 bg-[#111114] rounded-full overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${
-              percentage === 100 ? "bg-[#68DBA9]" : "bg-[#5A45FF]"
-            }`}
-            style={{ width: `${percentage}%` }}
-          />
-        </div>
-      </div>
     </div>
   );
 }

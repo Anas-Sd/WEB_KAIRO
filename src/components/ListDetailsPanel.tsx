@@ -140,13 +140,6 @@ export function ListDetailsPanel({
               <span className="text-sm font-bold text-[#C5C0FF]">{percentage}%</span>
             </div>
 
-            <div className="w-full h-2 bg-[#1C1C20] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#5A45FF] to-[#68DBA9] transition-all duration-300"
-                style={{ width: `${percentage}%` }}
-              />
-            </div>
-
             <div className="grid grid-cols-3 gap-2 pt-2 text-center border-t border-[#1C1C20]">
               <div className="p-2 rounded-lg bg-[#161619]">
                 <div className="text-[10px] text-[#918EA2] uppercase font-bold tracking-wider">Total</div>

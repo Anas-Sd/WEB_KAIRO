@@ -178,13 +178,6 @@ export function ListItemDetailsPanel({
                   {completedSubs}/{totalSubs} ({subPercent}%)
                 </span>
               </div>
-
-              <div className="w-full h-1.5 bg-[#1C1C20] rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#5A45FF] to-[#68DBA9] transition-all duration-300"
-                  style={{ width: `${subPercent}%` }}
-                />
-              </div>
             </div>
           )}
 
