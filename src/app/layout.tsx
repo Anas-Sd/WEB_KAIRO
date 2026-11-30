@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { SplashScreen } from "@/components/SplashScreen";
 
 export const metadata: Metadata = {
   title: "KAIRO — Focus & Productivity",
@@ -21,6 +22,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="bg-[#09090B] text-[#E3E1EC] min-h-screen antialiased selection:bg-[#5A45FF]/30 selection:text-[#C5C0FF]">
+        <SplashScreen />
         {children}
       </body>
     </html>
