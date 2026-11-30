@@ -30,14 +30,6 @@ export function SplashScreen() {
     const cx = size / 2;
     const cy = size / 2;
 
-    // Load actual logo image for seamless final crossfade
-    const logoImg = new Image();
-    logoImg.src = "/kairo_logo.png";
-    let logoLoaded = false;
-    logoImg.onload = () => {
-      logoLoaded = true;
-    };
-
     // Sand particles (pure luminous purple & lavender tones only)
     interface Particle {
       x: number;
@@ -69,21 +61,21 @@ export function SplashScreen() {
       // 2. K-Frame lines drawing: 0.35s -> 1.7s
       const frameProgress = Math.min(Math.max((elapsed - 0.35) / 1.35, 0), 1);
 
-      // 3. Sand falling: 0.7s -> 2.9s
-      const sandActive = elapsed >= 0.7 && elapsed <= 2.9;
-      const sandRatio = Math.min(Math.max((elapsed - 0.7) / 2.0, 0), 1);
+      // 3. Sand falling: 0.7s -> 3.2s
+      const sandActive = elapsed >= 0.7 && elapsed <= 3.2;
+      const sandRatio = Math.min(Math.max((elapsed - 0.7) / 2.3, 0), 1);
 
-      // 4. Logo crossfade: 2.2s -> 3.0s
-      const logoFadeProgress = Math.min(Math.max((elapsed - 2.2) / 0.8, 0), 1);
+      // 4. Glow pulse & settlement: 2.2s -> 3.6s
+      const glowSettle = Math.min(Math.max((elapsed - 2.2) / 1.0, 0), 1);
 
       // -------------------------------------------------------------
       // A. Ambient Radial Glow (Deep Violet & Emerald aura)
       // -------------------------------------------------------------
-      const ambientPulse = 0.2 + 0.15 * Math.sin(elapsed * 3.5);
+      const ambientPulse = 0.22 + 0.14 * Math.sin(elapsed * 3.5);
       const glowGrad = ctx.createRadialGradient(cx, cy, 15, cx, cy, 165);
       glowGrad.addColorStop(0, `rgba(168, 85, 247, ${ambientPulse * 1.2})`);
       glowGrad.addColorStop(0.55, `rgba(90, 69, 255, ${ambientPulse * 0.6})`);
-      glowGrad.addColorStop(0.85, `rgba(0, 255, 157, ${ambientPulse * 0.25})`);
+      glowGrad.addColorStop(0.85, `rgba(0, 255, 157, ${ambientPulse * 0.22})`);
       glowGrad.addColorStop(1, "transparent");
       ctx.fillStyle = glowGrad;
       ctx.beginPath();
@@ -146,28 +138,28 @@ export function SplashScreen() {
       ctx.restore();
 
       // -------------------------------------------------------------
-      // C. Geometric "K" / Hourglass Structure (Proper K Geometry)
+      // C. Pure Geometric "K" & Hourglass (No Square Enclosure)
       // -------------------------------------------------------------
       if (frameProgress > 0) {
         ctx.save();
 
-        const kLeft = cx - 64;
-        const kRight = cx + 64;
-        const kTop = cy - 72;
-        const kBottom = cy + 72;
-        const waistX = cx - 2;
+        const kLeft = cx - 56;
+        const topY = cy - 66;
+        const bottomY = cy + 66;
+        const waistX = cx - 4;
         const waistY = cy;
+        const armRightX = cx + 58;
 
         // 1. Left Vertical Pillar (K Spine) - metallic frame + green laser stripe
-        const spineHeight = (kBottom - kTop) * Math.min(frameProgress * 1.4, 1);
+        const spineHeight = (bottomY - topY) * Math.min(frameProgress * 1.4, 1);
 
-        // Dark metallic frame backing
+        // Dark metallic spine backing
         ctx.strokeStyle = "#383742";
-        ctx.lineWidth = 6;
-        ctx.lineCap = "square";
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
         ctx.beginPath();
-        ctx.moveTo(kLeft, kTop);
-        ctx.lineTo(kLeft, kTop + spineHeight);
+        ctx.moveTo(kLeft, topY);
+        ctx.lineTo(kLeft, topY + spineHeight);
         ctx.stroke();
 
         // Neon emerald vertical stripe on the left edge
@@ -176,45 +168,49 @@ export function SplashScreen() {
         ctx.shadowColor = "#00FF9D";
         ctx.shadowBlur = 8;
         ctx.beginPath();
-        ctx.moveTo(kLeft - 2, kTop);
-        ctx.lineTo(kLeft - 2, kTop + spineHeight);
+        ctx.moveTo(kLeft - 2, topY);
+        ctx.lineTo(kLeft - 2, topY + spineHeight);
         ctx.stroke();
 
-        // 2. Top and Bottom Horizontal Beams
+        // 2. Hourglass Top & Bottom Caps (Narrow caps for the bulbs only, NOT a square box!)
         if (frameProgress > 0.2) {
-          const railProg = Math.min((frameProgress - 0.2) * 1.7, 1);
+          const capProg = Math.min((frameProgress - 0.2) * 1.7, 1);
           ctx.strokeStyle = "#474556";
-          ctx.lineWidth = 5;
+          ctx.lineWidth = 4;
           ctx.lineCap = "round";
           ctx.shadowBlur = 0;
 
-          // Top beam
+          const capHalfWidth = 36 * capProg;
+
+          // Top cap across bulb
           ctx.beginPath();
-          ctx.moveTo(kLeft, kTop);
-          ctx.lineTo(kLeft + (kRight - kLeft) * railProg, kTop);
+          ctx.moveTo(cx - capHalfWidth, topY);
+          ctx.lineTo(cx + capHalfWidth, topY);
           ctx.stroke();
 
-          // Bottom beam
+          // Bottom cap across bulb
           ctx.beginPath();
-          ctx.moveTo(kLeft, kBottom);
-          ctx.lineTo(kLeft + (kRight - kLeft) * railProg, kBottom);
+          ctx.moveTo(cx - capHalfWidth, bottomY);
+          ctx.lineTo(cx + capHalfWidth, bottomY);
           ctx.stroke();
         }
 
-        // 3. The "K" Diagonal Wings (meeting cleanly at waistX, waistY)
+        // 3. The "K" Diagonal Arms (Meeting at waistX, waistY and branching up-right & down-right)
         if (frameProgress > 0.35) {
           const armProg = Math.min((frameProgress - 0.35) * 1.8, 1);
 
-          ctx.strokeStyle = "#524F64";
-          ctx.lineWidth = 5;
+          ctx.strokeStyle = "#5A45FF";
+          ctx.lineWidth = 4.5;
           ctx.lineCap = "round";
+          ctx.shadowColor = "#5A45FF";
+          ctx.shadowBlur = 8;
 
           // Upper K Arm: from waist to top-right
           ctx.beginPath();
           ctx.moveTo(waistX, waistY);
           ctx.lineTo(
-            waistX + (kRight - waistX) * armProg,
-            waistY + (kTop - waistY) * armProg
+            waistX + (armRightX - waistX) * armProg,
+            waistY + (topY - waistY) * armProg
           );
           ctx.stroke();
 
@@ -222,37 +218,39 @@ export function SplashScreen() {
           ctx.beginPath();
           ctx.moveTo(waistX, waistY);
           ctx.lineTo(
-            waistX + (kRight - waistX) * armProg,
-            waistY + (kBottom - waistY) * armProg
+            waistX + (armRightX - waistX) * armProg,
+            waistY + (bottomY - waistY) * armProg
           );
           ctx.stroke();
 
-          // Hourglass Glass Contours (Curved Glass Walls)
-          ctx.strokeStyle = "rgba(192, 132, 252, 0.4)";
-          ctx.lineWidth = 1.8;
+          // Curved Glass Contour Walls (Delicate lavender glass silhouette)
+          ctx.strokeStyle = "rgba(192, 132, 252, 0.45)";
+          ctx.lineWidth = 1.6;
           ctx.shadowColor = "#C084FC";
           ctx.shadowBlur = 6;
 
           // Top left glass wall
           ctx.beginPath();
-          ctx.moveTo(kLeft + 6, kTop + 4);
-          ctx.quadraticCurveTo(
-            cx - 30,
-            cy - 36,
-            waistX - 4 * (1 - armProg),
-            waistY
-          );
+          ctx.moveTo(cx - 34, topY + 2);
+          ctx.quadraticCurveTo(cx - 24, cy - 30, waistX, waistY);
+          ctx.stroke();
+
+          // Top right glass wall
+          ctx.beginPath();
+          ctx.moveTo(cx + 34, topY + 2);
+          ctx.quadraticCurveTo(cx + 24, cy - 30, waistX + 6, waistY);
           ctx.stroke();
 
           // Bottom left glass wall
           ctx.beginPath();
-          ctx.moveTo(kLeft + 6, kBottom - 4);
-          ctx.quadraticCurveTo(
-            cx - 30,
-            cy + 36,
-            waistX - 4 * (1 - armProg),
-            waistY
-          );
+          ctx.moveTo(cx - 34, bottomY - 2);
+          ctx.quadraticCurveTo(cx - 24, cy + 30, waistX, waistY);
+          ctx.stroke();
+
+          // Bottom right glass wall
+          ctx.beginPath();
+          ctx.moveTo(cx + 34, bottomY - 2);
+          ctx.quadraticCurveTo(cx + 24, cy + 30, waistX + 6, waistY);
           ctx.stroke();
         }
 
@@ -265,18 +263,13 @@ export function SplashScreen() {
       if (sandActive || sandRatio > 0) {
         ctx.save();
 
-        const glassTopY = cy - 64;
+        const glassTopY = cy - 62;
         const glassWaistY = cy;
-        const glassBottomY = cy + 64;
+        const glassBottomY = cy + 62;
 
         // 1. Top chamber purple sand (smooth curved fluid draining)
-        const topFillHeight = Math.max(34 * (1 - sandRatio * 0.88), 3);
-        const topGrad = ctx.createLinearGradient(
-          cx,
-          glassTopY,
-          cx,
-          glassWaistY
-        );
+        const topFillHeight = Math.max(30 * (1 - sandRatio * 0.9), 2);
+        const topGrad = ctx.createLinearGradient(cx, glassTopY, cx, glassWaistY);
         topGrad.addColorStop(0, "#7E22CE");
         topGrad.addColorStop(0.5, "#9333EA");
         topGrad.addColorStop(1, "#A855F7");
@@ -285,16 +278,16 @@ export function SplashScreen() {
         ctx.shadowColor = "#A855F7";
         ctx.shadowBlur = 12;
         ctx.beginPath();
-        ctx.moveTo(cx - 36, glassTopY + (34 - topFillHeight));
+        ctx.moveTo(cx - 32, glassTopY + (30 - topFillHeight));
         ctx.quadraticCurveTo(
           cx,
-          glassTopY + (34 - topFillHeight) + 8,
-          cx + 36,
-          glassTopY + (34 - topFillHeight)
+          glassTopY + (30 - topFillHeight) + 6,
+          cx + 32,
+          glassTopY + (30 - topFillHeight)
         );
-        ctx.quadraticCurveTo(cx + 20, cy - 20, cx + 5, glassWaistY - 3);
-        ctx.lineTo(cx - 5, glassWaistY - 3);
-        ctx.quadraticCurveTo(cx - 20, cy - 20, cx - 36, glassTopY + (34 - topFillHeight));
+        ctx.quadraticCurveTo(cx + 18, cy - 18, cx + 4, glassWaistY - 3);
+        ctx.lineTo(cx - 4, glassWaistY - 3);
+        ctx.quadraticCurveTo(cx - 18, cy - 18, cx - 32, glassTopY + (30 - topFillHeight));
         ctx.closePath();
         ctx.fill();
 
@@ -305,7 +298,7 @@ export function SplashScreen() {
           ctx.shadowColor = "#C084FC";
           ctx.shadowBlur = 10;
           ctx.beginPath();
-          ctx.moveTo(cx, glassWaistY - 4);
+          ctx.moveTo(cx, glassWaistY - 3);
           ctx.lineTo(cx, glassBottomY - 8);
           ctx.stroke();
 
@@ -324,7 +317,7 @@ export function SplashScreen() {
         }
 
         // 3. Bottom chamber purple sand dune (rising organically)
-        const bottomFillHeight = Math.min(34 * sandRatio, 32);
+        const bottomFillHeight = Math.min(30 * sandRatio, 28);
         const bottomGrad = ctx.createLinearGradient(
           cx,
           glassBottomY - bottomFillHeight,
@@ -339,11 +332,11 @@ export function SplashScreen() {
         ctx.shadowColor = "#C084FC";
         ctx.shadowBlur = 14;
         ctx.beginPath();
-        ctx.moveTo(cx - 42, glassBottomY);
+        ctx.moveTo(cx - 36, glassBottomY);
         ctx.quadraticCurveTo(
           cx,
-          glassBottomY - bottomFillHeight - 6,
-          cx + 42,
+          glassBottomY - bottomFillHeight - 5,
+          cx + 36,
           glassBottomY
         );
         ctx.closePath();
@@ -375,21 +368,24 @@ export function SplashScreen() {
       }
 
       // -------------------------------------------------------------
-      // E. Seamless Final Crossfade to Crisp High-Res Logo
+      // E. Radiant Glow Pulse Settlement (Pure Vector Glow, No Square Box!)
       // -------------------------------------------------------------
-      if (logoFadeProgress > 0 && logoLoaded) {
+      if (glowSettle > 0) {
         ctx.save();
-        ctx.globalAlpha = logoFadeProgress;
-        ctx.shadowColor = "#A855F7";
-        ctx.shadowBlur = 20;
-        const logoRenderSize = 250;
-        ctx.drawImage(
-          logoImg,
-          cx - logoRenderSize / 2,
-          cy - logoRenderSize / 2,
-          logoRenderSize,
-          logoRenderSize
-        );
+        const pulseR = 100 + 35 * Math.sin(glowSettle * Math.PI);
+        const pulseAlpha = 0.3 * Math.sin(glowSettle * Math.PI);
+
+        ctx.strokeStyle = `rgba(168, 85, 247, ${pulseAlpha})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(0, 255, 157, ${pulseAlpha * 0.7})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulseR * 1.15, 0, Math.PI * 2);
+        ctx.stroke();
         ctx.restore();
       }
 
