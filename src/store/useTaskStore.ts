@@ -821,9 +821,10 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         return false;
       }
       const dateMillis = t.dueDateMillis || parseDueDateMillis(t.dueDate);
-      const isDayMatching = isDateMatchingRecurrence(new Date(dateMillis), t.repeatType, t.repeatDays, t.repeatDates);
-      const trigger = calculateTriggerMillis(t.dueDate, t.dueTime, t.dueDateMillis);
-      return dateMillis < todayStart || (trigger !== null && trigger < now) || !isDayMatching;
+      // Only process tasks whose stored dueDate is strictly before today (past calendar day).
+      // Same-day tasks (even if alarm time just passed) should NOT be rolled over or snapshotted
+      // during the same calendar day — they remain visible in TODAY section until end of day.
+      return dateMillis < todayStart;
     });
 
     if (overdueRecurring.length === 0) return;
@@ -837,8 +838,9 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       const pastTrigger = calculateTriggerMillis(target.dueDate, target.dueTime, target.dueDateMillis);
       const snapshotId = `snapshot_${target.id}_${pastMillis}`;
 
-      // Only snapshot as MISSED if it was a real scheduled day that elapsed
-      if (isDayMatching && (pastMillis < todayStart || (pastTrigger !== null && pastTrigger < now))) {
+      // Only snapshot as MISSED if it was a real scheduled day that is strictly in the past (before today start).
+      // Never snapshot same-day occurrences — a 23:50 task that just passed at 23:51 today is not "missed" yet.
+      if (isDayMatching && pastMillis < todayStart) {
         if (!all.some((t) => t.id === snapshotId) && !newSnapshots.some((t) => t.id === snapshotId)) {
           const missedSnapshot: Task = {
             ...target,

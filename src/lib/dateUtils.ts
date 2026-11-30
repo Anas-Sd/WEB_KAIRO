@@ -476,6 +476,20 @@ export function isTaskOverdue(task: Task, now = Date.now()): boolean {
   if (isTaskSnoozed(task, now)) return false;
   if (task.dueDate.toLowerCase().includes("yesterday")) return true;
 
+  // Recurring tasks are NEVER overdue — they always roll over to their next occurrence.
+  // Show them in TODAY/TOMORROW/UPCOMING based on their next future trigger.
+  if (task.repeatType && task.repeatType.toUpperCase() !== "NONE") {
+    const nextFuture = calculateNextFutureTriggerMillis(
+      task.dueTime,
+      task.repeatType as RepeatType,
+      task.repeatDays,
+      task.repeatDates,
+      now
+    );
+    // If there's no future occurrence at all, consider it overdue (exhausted pattern)
+    return nextFuture === null;
+  }
+
   const trigger = calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis);
   if (trigger && trigger < now) return true;
 
@@ -496,8 +510,20 @@ export function isTaskToday(task: Task, now = Date.now()): boolean {
 
   const todayStart = startOfDay(new Date()).getTime();
   const tomorrowStart = addDays(new Date(todayStart), 1).getTime();
-  const dateMillis = task.dueDateMillis || parseDueDateMillis(task.dueDate);
 
+  // For recurring tasks, check whether the NEXT future occurrence lands today
+  if (task.repeatType && task.repeatType.toUpperCase() !== "NONE") {
+    const nextFuture = calculateNextFutureTriggerMillis(
+      task.dueTime,
+      task.repeatType as RepeatType,
+      task.repeatDays,
+      task.repeatDates,
+      now
+    );
+    return nextFuture !== null && nextFuture >= todayStart && nextFuture < tomorrowStart;
+  }
+
+  const dateMillis = task.dueDateMillis || parseDueDateMillis(task.dueDate);
   return dateMillis >= todayStart && dateMillis < tomorrowStart;
 }
 
@@ -513,8 +539,20 @@ export function isTaskTomorrow(task: Task, now = Date.now()): boolean {
   const todayStart = startOfDay(new Date()).getTime();
   const tomorrowStart = addDays(new Date(todayStart), 1).getTime();
   const dayAfterStart = addDays(new Date(todayStart), 2).getTime();
-  const dateMillis = task.dueDateMillis || parseDueDateMillis(task.dueDate);
 
+  // For recurring tasks, check whether the NEXT future occurrence is tomorrow
+  if (task.repeatType && task.repeatType.toUpperCase() !== "NONE") {
+    const nextFuture = calculateNextFutureTriggerMillis(
+      task.dueTime,
+      task.repeatType as RepeatType,
+      task.repeatDays,
+      task.repeatDates,
+      now
+    );
+    return nextFuture !== null && nextFuture >= tomorrowStart && nextFuture < dayAfterStart;
+  }
+
+  const dateMillis = task.dueDateMillis || parseDueDateMillis(task.dueDate);
   return dateMillis >= tomorrowStart && dateMillis < dayAfterStart;
 }
 
