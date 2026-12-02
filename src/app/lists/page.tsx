@@ -40,6 +40,7 @@ import { motion } from "framer-motion";
 
 import { AppHeader } from "@/components/AppHeader";
 import { ListCard } from "@/components/ListCard";
+import { CopyButton } from "@/components/CopyButton";
 import { CreateEditListDialog } from "@/components/CreateEditListDialog";
 import { ListItemRow } from "@/components/ListItemTree";
 import { SortableListItemRow } from "@/components/SortableListItemRow";
@@ -161,6 +162,7 @@ function SearchItemRow({
           </p>
         )}
       </div>
+      <CopyButton text={item.title} label="Copy item title" />
     </div>
   );
 }

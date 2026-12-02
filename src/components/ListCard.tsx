@@ -5,6 +5,7 @@ import { MoreVertical, Edit2, Trash2, Info, GripVertical, Check, FolderTree, Loc
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { TaskList } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
+import { CopyButton } from "./CopyButton";
 
 interface ListCardProps {
   list: TaskList;
@@ -108,17 +109,19 @@ export function ListCard({
           </div>
         </div>
 
-        {/* 3-dots Menu */}
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              onClick={(e) => e.stopPropagation()}
-              className="p-1 rounded-lg text-[#918EA2] hover:text-white hover:bg-[#252529] transition-colors"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-          </DropdownMenu.Trigger>
+        {/* Copy Button + 3-dots Menu */}
+        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <CopyButton text={list.name} label="Copy list name" />
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 rounded-lg text-[#918EA2] hover:text-white hover:bg-[#252529] transition-colors"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+            </DropdownMenu.Trigger>
 
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -183,6 +186,7 @@ export function ListCard({
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
+        </div>
       </div>
 
     </div>

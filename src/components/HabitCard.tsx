@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Habit, HabitLog } from "@/types";
+import { CopyButton } from "./CopyButton";
 import {
   calculateHabitStreak,
   calculateHabitCounts,
@@ -223,6 +224,9 @@ export function HabitCard({
                   Rest Day
                 </span>
               ) : null}
+
+              {/* Copy Button */}
+              <CopyButton text={habit.title} label="Copy habit title" iconClassName="w-3 h-3" />
 
               {/* 3-dots Menu for Edit / Delete */}
               <DropdownMenu.Root>

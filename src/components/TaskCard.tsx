@@ -23,6 +23,7 @@ import {
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Task } from "@/types";
 import { formatRemainingTime } from "@/lib/dateUtils";
+import { CopyButton } from "./CopyButton";
 
 interface TaskCardProps {
   task: Task;
@@ -257,8 +258,9 @@ export function TaskCard({
         </div>
       </div>
 
-      {/* 3-dots Menu */}
-      <div className="shrink-0">
+      {/* Copy Button + 3-dots Menu */}
+      <div className="flex items-center gap-0.5 shrink-0">
+        <CopyButton text={task.title} label="Copy task title" />
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button

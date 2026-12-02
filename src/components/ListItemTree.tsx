@@ -19,6 +19,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
 import { ParentListItemCard } from "./ParentListItemCard";
+import { CopyButton } from "./CopyButton";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
 import { processImageFiles } from "@/lib/imageUtils";
@@ -288,6 +289,8 @@ export function ListItemRow({
           onChange={handleAttachImages}
           className="hidden"
         />
+
+        <CopyButton text={item.title} label="Copy item title" />
 
         {/* 3-dots Menu */}
         <DropdownMenu.Root>

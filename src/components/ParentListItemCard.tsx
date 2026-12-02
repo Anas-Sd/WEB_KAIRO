@@ -16,6 +16,7 @@ import {
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
+import { CopyButton } from "./CopyButton";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
 import { processImageFiles } from "@/lib/imageUtils";
@@ -208,8 +209,9 @@ export function ParentListItemCard({
           </div>
         </div>
 
-        {/* 3-dots Menu Button */}
+        {/* Copy + 3-dots Menu Button */}
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <CopyButton text={item.title} label="Copy item title" />
           <input
             ref={fileInputRef}
             type="file"
