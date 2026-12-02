@@ -30,7 +30,6 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
-import { AppShell } from "@/components/AppShell";
 import { AppHeader } from "@/components/AppHeader";
 import { DisciplineOverviewCard } from "@/components/DisciplineOverviewCard";
 import { HabitCard } from "@/components/HabitCard";
@@ -207,15 +206,13 @@ export default function HabitsPage() {
   };
 
   return (
-    <AppShell>
-      {({ onOpenSettings }) => (
         <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
           {/* ======================================================== */}
           {/* SCREEN 1: HABITS OVERVIEW                                 */}
           {/* ======================================================== */}
           {!selectedHabitId ? (
             <>
-              <AppHeader onOpenSettings={onOpenSettings} />
+              <AppHeader />
 
               {/* Persistent Search and Controls Row */}
               <div className="flex items-center gap-2 mt-3 mb-4">
@@ -278,8 +275,8 @@ export default function HabitsPage() {
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         onClick={() => {
-                          fetchHabits(userCode);
-                          fetchLogs(userCode);
+                          fetchHabits(userCode, true);
+                          fetchLogs(userCode, true);
                         }}
                         className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg cursor-pointer outline-none transition-colors text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9]"
                       >
@@ -464,7 +461,5 @@ export default function HabitsPage() {
             logs={logs}
           />
         </div>
-      )}
-    </AppShell>
   );
 }

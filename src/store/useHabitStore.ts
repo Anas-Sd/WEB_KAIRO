@@ -31,8 +31,8 @@ interface HabitStoreState {
   searchQuery: string;
 
   // Actions
-  fetchHabits: (userCode: string) => Promise<void>;
-  fetchLogs: (userCode: string) => Promise<void>;
+  fetchHabits: (userCode: string, force?: boolean) => Promise<void>;
+  fetchLogs: (userCode: string, force?: boolean) => Promise<void>;
   subscribeRealtime: (userCode: string) => () => void;
   createHabit: (userCode: string, payload: Partial<Habit>) => Promise<Habit | null>;
   updateHabit: (userCode: string, habitId: string, patch: Partial<Habit>) => Promise<void>;
@@ -402,6 +402,14 @@ function logDomainToDto(log: HabitLog): HabitLogDto {
   };
 }
 
+let habitsInFlight: Promise<void> | null = null;
+let habitsLastFetchedAt = 0;
+let habitsLastUserCode = "";
+let logsInFlight: Promise<void> | null = null;
+let logsLastFetchedAt = 0;
+let logsLastUserCode = "";
+const HABIT_FETCH_COOLDOWN_MS = 8000;
+
 export const useHabitStore = create<HabitStoreState>((set, get) => ({
   habits: [],
   logs: new Map(),
@@ -412,109 +420,143 @@ export const useHabitStore = create<HabitStoreState>((set, get) => ({
   selectedHabitIds: new Set<string>(),
   searchQuery: "",
 
-  fetchHabits: async (userCode: string) => {
+  fetchHabits: async (userCode: string, force = false) => {
     if (!userCode) return;
+    if (habitsInFlight && habitsLastUserCode === userCode) return habitsInFlight;
+    const now = Date.now();
+    if (
+      !force &&
+      habitsLastUserCode === userCode &&
+      get().habits.length > 0 &&
+      now - habitsLastFetchedAt < HABIT_FETCH_COOLDOWN_MS
+    ) {
+      return;
+    }
     if (get().habits.length === 0) {
       set({ isLoading: true, error: null });
     }
-    try {
-      const { data, error } = await supabase
-        .from("habits")
-        .select("*")
-        .eq("user_code", userCode)
-        .order("position", { ascending: true });
+    habitsLastUserCode = userCode;
+    habitsInFlight = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("habits")
+          .select("*")
+          .eq("user_code", userCode)
+          .order("position", { ascending: true });
 
-      if (error) {
-        set({ error: error.message, isLoading: false });
-        return;
-      }
+        if (error) {
+          set({ error: error.message, isLoading: false });
+          return;
+        }
 
-      const newHabits = (data || []).map(dtoHabitToDomain);
-      const currentHabits = get().habits;
-      const habitsUnchanged =
-        currentHabits.length === newHabits.length &&
-        currentHabits.every((h, i) => {
-          const nh = newHabits[i];
-          return (
-            h.id === nh.id &&
-            h.title === nh.title &&
-            h.type === nh.type &&
-            h.targetValue === nh.targetValue &&
-            h.targetUnit === nh.targetUnit &&
-            h.repeatType === nh.repeatType &&
-            h.position === nh.position &&
-            h.updatedAt === nh.updatedAt &&
-            h.reminderEnabled === nh.reminderEnabled &&
-            h.reminderTime === nh.reminderTime &&
-            h.notePrompt === nh.notePrompt &&
-            h.startDate === nh.startDate &&
-            h.repeatDays.join(",") === nh.repeatDays.join(",") &&
-            h.weeklyTargetCount === nh.weeklyTargetCount
-          );
+        const newHabits = (data || []).map(dtoHabitToDomain);
+        const currentHabits = get().habits;
+        const habitsUnchanged =
+          currentHabits.length === newHabits.length &&
+          currentHabits.every((h, i) => {
+            const nh = newHabits[i];
+            return (
+              h.id === nh.id &&
+              h.title === nh.title &&
+              h.type === nh.type &&
+              h.targetValue === nh.targetValue &&
+              h.targetUnit === nh.targetUnit &&
+              h.repeatType === nh.repeatType &&
+              h.position === nh.position &&
+              h.updatedAt === nh.updatedAt &&
+              h.reminderEnabled === nh.reminderEnabled &&
+              h.reminderTime === nh.reminderTime &&
+              h.notePrompt === nh.notePrompt &&
+              h.startDate === nh.startDate &&
+              h.repeatDays.join(",") === nh.repeatDays.join(",") &&
+              h.weeklyTargetCount === nh.weeklyTargetCount
+            );
+          });
+
+        habitsLastFetchedAt = Date.now();
+        if (habitsUnchanged) {
+          if (get().isLoading) set({ isLoading: false });
+        } else {
+          set({ habits: newHabits, isLoading: false });
+        }
+      } catch (err: unknown) {
+        set({
+          error: err instanceof Error ? err.message : "Failed to load habits",
+          isLoading: false,
         });
-
-      if (habitsUnchanged) {
-        if (get().isLoading) set({ isLoading: false });
-      } else {
-        set({ habits: newHabits, isLoading: false });
+      } finally {
+        habitsInFlight = null;
       }
-    } catch (err: unknown) {
-      set({
-        error: err instanceof Error ? err.message : "Failed to load habits",
-        isLoading: false,
-      });
-    }
+    })();
+    return habitsInFlight;
   },
 
-  fetchLogs: async (userCode: string) => {
+  fetchLogs: async (userCode: string, force = false) => {
     if (!userCode) return;
-    try {
-      const { data, error } = await supabase
-        .from("habit_logs")
-        .select("*")
-        .eq("user_code", userCode);
-
-      if (error) {
-        console.error("Failed to load habit logs:", error);
-        return;
-      }
-
-      const rawRows = data || [];
-      const currentMap = get().logs;
-      let totalCurrent = 0;
-      for (const m of currentMap.values()) {
-        totalCurrent += m.size;
-      }
-      if (totalCurrent === rawRows.length) {
-        let diff = false;
-        for (const row of rawRows) {
-          const cur = currentMap.get(row.habit_id)?.get(row.date);
-          if (
-            !cur ||
-            cur.state !== row.state ||
-            cur.value !== (row.value ?? null) ||
-            cur.note !== (row.note ?? null)
-          ) {
-            diff = true;
-            break;
-          }
-        }
-        if (!diff) return;
-      }
-
-      const map = new Map<string, Map<string, HabitLog>>();
-      for (const row of rawRows) {
-        const domain = dtoLogToDomain(row);
-        if (!map.has(domain.habitId)) {
-          map.set(domain.habitId, new Map());
-        }
-        map.get(domain.habitId)!.set(domain.date, domain);
-      }
-
-      set({ logs: map });
-    } catch (err) {
-      console.error("Error loading habit logs:", err);
+    if (logsInFlight && logsLastUserCode === userCode) return logsInFlight;
+    const now = Date.now();
+    if (
+      !force &&
+      logsLastUserCode === userCode &&
+      get().logs.size > 0 &&
+      now - logsLastFetchedAt < HABIT_FETCH_COOLDOWN_MS
+    ) {
+      return;
     }
+    logsLastUserCode = userCode;
+    logsInFlight = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("habit_logs")
+          .select("*")
+          .eq("user_code", userCode);
+
+        if (error) {
+          console.error("Failed to load habit logs:", error);
+          return;
+        }
+
+        const rawRows = data || [];
+        logsLastFetchedAt = Date.now();
+        const currentMap = get().logs;
+        let totalCurrent = 0;
+        for (const m of currentMap.values()) {
+          totalCurrent += m.size;
+        }
+        if (totalCurrent === rawRows.length) {
+          let diff = false;
+          for (const row of rawRows) {
+            const cur = currentMap.get(row.habit_id)?.get(row.date);
+            if (
+              !cur ||
+              cur.state !== row.state ||
+              cur.value !== (row.value ?? null) ||
+              cur.note !== (row.note ?? null)
+            ) {
+              diff = true;
+              break;
+            }
+          }
+          if (!diff) return;
+        }
+
+        const map = new Map<string, Map<string, HabitLog>>();
+        for (const row of rawRows) {
+          const domain = dtoLogToDomain(row);
+          if (!map.has(domain.habitId)) {
+            map.set(domain.habitId, new Map());
+          }
+          map.get(domain.habitId)!.set(domain.date, domain);
+        }
+
+        set({ logs: map });
+      } catch (err) {
+        console.error("Error loading habit logs:", err);
+      } finally {
+        logsInFlight = null;
+      }
+    })();
+    return logsInFlight;
   },
 
   subscribeRealtime: (userCode: string) => {

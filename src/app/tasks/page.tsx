@@ -17,7 +17,6 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { CheckSquare, RefreshCw, Download, Plus, Search } from "lucide-react";
-import { AppShell } from "@/components/AppShell";
 import { AppHeader } from "@/components/AppHeader";
 import { TaskFilterBar } from "@/components/TaskFilterBar";
 import { TaskSectionHeader } from "@/components/TaskSectionHeader";
@@ -315,11 +314,9 @@ export default function TasksPage() {
   };
 
   return (
-    <AppShell>
-      {({ onOpenSettings }) => (
         <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
           {/* App Header */}
-          <AppHeader onOpenSettings={onOpenSettings} />
+          <AppHeader />
 
           <div className="mt-3">
             {/* Search, Filter, Sort, Export and 3-Dots Row */}
@@ -345,7 +342,7 @@ export default function TasksPage() {
                 {
                   label: "Refresh Tasks",
                   icon: <RefreshCw className="w-4 h-4 text-[#68DBA9]" />,
-                  onClick: () => fetchTasks(userCode),
+                  onClick: () => fetchTasks(userCode, true),
                 },
                 {
                   label: "Export Tasks",
@@ -867,7 +864,5 @@ export default function TasksPage() {
             filteredTasks={filteredTasks}
           />
         </div>
-      )}
-    </AppShell>
   );
 }

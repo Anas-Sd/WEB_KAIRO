@@ -3,17 +3,14 @@
 import React, { useState } from "react";
 import { TrendingUp, BarChart3, PieChart, Sparkles, Search, X, MoreVertical, RefreshCw } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { AppShell } from "@/components/AppShell";
 import { AppHeader } from "@/components/AppHeader";
 
 export default function AnalyticsPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   return (
-    <AppShell>
-      {({ onOpenSettings }) => (
-        <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
-          <AppHeader onOpenSettings={onOpenSettings} />
+    <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
+      <AppHeader />
 
           {/* Persistent Search and Controls Row */}
           <div className="flex items-center gap-2 mt-3 mb-4">
@@ -97,7 +94,5 @@ export default function AnalyticsPage() {
             </div>
           </div>
         </div>
-      )}
-    </AppShell>
   );
 }

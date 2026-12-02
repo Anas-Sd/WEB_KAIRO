@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, ListTodo, Flame, TrendingUp, Settings } from "lucide-react";
@@ -21,6 +21,32 @@ const NAV_ITEMS: NavItem[] = [
   { name: "Analytics", href: "/analytics", icon: TrendingUp },
 ];
 
+function resetTargetTabState(href: string) {
+  if (href === "/lists") {
+    const store = useListStore.getState();
+    if (store.selectedListId !== null) store.setSelectedListId(null);
+    if (store.searchQuery !== "") store.setSearchQuery("");
+    if (store.itemSearchQuery !== "") store.setItemSearchQuery("");
+    if (store.isSelectionMode) store.exitSelectionMode();
+  } else if (href === "/tasks") {
+    const store = useTaskStore.getState();
+    if (store.breadcrumbParentId !== null) store.setBreadcrumb(null);
+    if (
+      store.searchQuery ||
+      store.filter.dueDatePreset ||
+      (store.filter.priority && store.filter.priority.length > 0) ||
+      (store.filter.status && store.filter.status.length > 0)
+    ) {
+      store.clearFilters();
+    }
+    if (store.isSelectionMode) store.exitSelectionMode();
+  } else if (href === "/habits") {
+    const store = useHabitStore.getState();
+    if (store.searchQuery !== "") store.setSearchQuery("");
+    if (store.isSelectionMode) store.exitSelectionMode();
+  }
+}
+
 interface NavigationProps {
   onOpenSettings: () => void;
 }
@@ -29,26 +55,17 @@ export function Sidebar({ onOpenSettings }: NavigationProps) {
   const pathname = usePathname();
   const router = useRouter();
 
-  const handleTabClick = (href: string) => {
-    // Reset the store state of the target tab so it opens/resets to its default position
-    if (href === "/lists") {
-      useListStore.getState().setSelectedListId(null);
-      useListStore.getState().setSearchQuery("");
-      useListStore.getState().setItemSearchQuery("");
-      useListStore.getState().exitSelectionMode();
-    } else if (href === "/tasks") {
-      useTaskStore.getState().setBreadcrumb(null);
-      useTaskStore.getState().clearFilters();
-      useTaskStore.getState().exitSelectionMode();
-    } else if (href === "/habits") {
-      useHabitStore.getState().setSearchQuery("");
-      useHabitStore.getState().exitSelectionMode();
-    }
+  useEffect(() => {
+    NAV_ITEMS.forEach((item) => {
+      router.prefetch(item.href);
+    });
+  }, [router]);
 
+  const handleTabClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    resetTargetTabState(href);
     if (pathname.startsWith(href)) {
+      e.preventDefault();
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } else {
-      router.push(href);
     }
   };
 
@@ -73,23 +90,24 @@ export function Sidebar({ onOpenSettings }: NavigationProps) {
           const isActive = pathname.startsWith(item.href);
           const Icon = item.icon;
           return (
-            <button
+            <Link
               key={item.name}
-              type="button"
-              onClick={() => handleTabClick(item.href)}
-              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+              href={item.href}
+              prefetch={true}
+              onClick={(e) => handleTabClick(e, item.href)}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors duration-150 ${
                 isActive
                   ? "bg-[#C5C0FF]/15 text-[#C5C0FF] shadow-sm shadow-[#C5C0FF]/5"
                   : "text-[#918EA2] hover:text-[#E3E1EC] hover:bg-[#161619]"
               }`}
             >
               <Icon
-                className={`w-5 h-5 transition-transform duration-200 ${
+                className={`w-5 h-5 transition-transform duration-150 ${
                   isActive ? "text-[#C5C0FF] scale-105" : "text-[#918EA2]"
                 }`}
               />
               <span>{item.name}</span>
-            </button>
+            </Link>
           );
         })}
       </nav>
@@ -113,26 +131,17 @@ export function BottomNav() {
   const pathname = usePathname();
   const router = useRouter();
 
-  const handleTabClick = (href: string) => {
-    // Reset the store state of the target tab so it opens/resets to its default position
-    if (href === "/lists") {
-      useListStore.getState().setSelectedListId(null);
-      useListStore.getState().setSearchQuery("");
-      useListStore.getState().setItemSearchQuery("");
-      useListStore.getState().exitSelectionMode();
-    } else if (href === "/tasks") {
-      useTaskStore.getState().setBreadcrumb(null);
-      useTaskStore.getState().clearFilters();
-      useTaskStore.getState().exitSelectionMode();
-    } else if (href === "/habits") {
-      useHabitStore.getState().setSearchQuery("");
-      useHabitStore.getState().exitSelectionMode();
-    }
+  useEffect(() => {
+    NAV_ITEMS.forEach((item) => {
+      router.prefetch(item.href);
+    });
+  }, [router]);
 
+  const handleTabClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    resetTargetTabState(href);
     if (pathname.startsWith(href)) {
+      e.preventDefault();
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } else {
-      router.push(href);
     }
   };
 
@@ -142,11 +151,12 @@ export function BottomNav() {
         const isActive = pathname.startsWith(item.href);
         const Icon = item.icon;
         return (
-          <button
+          <Link
             key={item.name}
-            type="button"
-            onClick={() => handleTabClick(item.href)}
-            className={`flex flex-col items-center justify-center flex-1 py-1 px-2 rounded-xl transition-all duration-200 ${
+            href={item.href}
+            prefetch={true}
+            onClick={(e) => handleTabClick(e, item.href)}
+            className={`flex flex-col items-center justify-center flex-1 py-1 px-2 rounded-xl transition-colors duration-150 ${
               isActive ? "text-[#C5C0FF]" : "text-[#918EA2] hover:text-[#E3E1EC]"
             }`}
           >
@@ -164,7 +174,7 @@ export function BottomNav() {
             >
               {item.name}
             </span>
-          </button>
+          </Link>
         );
       })}
     </nav>

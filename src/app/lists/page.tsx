@@ -38,7 +38,6 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { motion } from "framer-motion";
 
-import { AppShell } from "@/components/AppShell";
 import { AppHeader } from "@/components/AppHeader";
 import { ListCard } from "@/components/ListCard";
 import { CreateEditListDialog } from "@/components/CreateEditListDialog";
@@ -226,13 +225,6 @@ export default function ListsPage() {
   const [pinDialogMode, setPinDialogMode] = useState<PinDialogMode>("SET_PIN");
   const [pinTargetList, setPinTargetList] = useState<TaskList | null>(null);
 
-  // Fetch pins on mount
-  useEffect(() => {
-    if (userCode) {
-      fetchListPins(userCode);
-    }
-  }, [userCode, fetchListPins]);
-
   // Modals state
   const [createListOpen, setCreateListOpen] = useState(false);
   const [listToEdit, setListToEdit] = useState<TaskList | null>(null);
@@ -282,13 +274,18 @@ export default function ListsPage() {
     [lists, selectedListId]
   );
 
-  // List stats: total & completed
+  // List stats: total & completed (O(L + I) single pass)
   const listStatsMap = useMemo(() => {
     const map = new Map<string, { total: number; completed: number }>();
     for (const l of lists) {
-      const listItems = items.filter((i) => i.listId === l.id);
-      const done = listItems.filter((i) => i.isCompleted).length;
-      map.set(l.id, { total: listItems.length, completed: done });
+      map.set(l.id, { total: 0, completed: 0 });
+    }
+    for (const item of items) {
+      const entry = map.get(item.listId);
+      if (entry) {
+        entry.total += 1;
+        if (item.isCompleted) entry.completed += 1;
+      }
     }
     return map;
   }, [lists, items]);
@@ -490,15 +487,13 @@ export default function ListsPage() {
       : 0;
 
   return (
-    <AppShell>
-      {({ onOpenSettings }) => (
         <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
           {/* ======================================================== */}
           {/* SCREEN 1: LISTS OVERVIEW SCREEN                           */}
           {/* ======================================================== */}
           {!selectedListId ? (
             <>
-              <AppHeader onOpenSettings={onOpenSettings} />
+              <AppHeader />
 
               {/* Persistent Search and Controls Row */}
               <div className="flex items-center gap-2 mt-3 mb-4">
@@ -560,8 +555,8 @@ export default function ListsPage() {
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         onClick={() => {
-                          fetchLists(userCode);
-                          fetchItems(userCode);
+                          fetchLists(userCode, true);
+                          fetchItems(userCode, true);
                         }}
                         className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg cursor-pointer outline-none transition-colors text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9]"
                       >
@@ -945,7 +940,7 @@ export default function ListsPage() {
                             <span>{isSelectionMode ? "Exit Selection" : "Select Items"}</span>
                           </DropdownMenu.Item>
                           <DropdownMenu.Item
-                            onClick={() => fetchItems(userCode)}
+                            onClick={() => fetchItems(userCode, true)}
                             className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
                           >
                             <RefreshCw className="w-3.5 h-3.5 text-[#68DBA9]" />
@@ -1423,7 +1418,5 @@ export default function ListsPage() {
             }}
           />
         </div>
-      )}
-    </AppShell>
   );
 }

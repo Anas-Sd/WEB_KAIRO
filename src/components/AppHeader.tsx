@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { Settings, MoreVertical } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useAuthStore } from "@/store/useAuthStore";
+import { useUiStore } from "@/store/useUiStore";
 
 interface AppHeaderProps {
   searchQuery?: string;
@@ -24,6 +25,8 @@ export function AppHeader({
   moreMenuItems = [],
 }: AppHeaderProps) {
   const { user } = useAuthStore();
+  const storeOpenSettings = useUiStore((s) => s.openSettings);
+  const handleOpenSettings = onOpenSettings ?? storeOpenSettings;
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
 
@@ -81,16 +84,14 @@ export function AppHeader({
         {/* Right: Settings (mobile only), and optional Header 3-dots */}
         <div className="flex items-center gap-1">
           {/* Mobile Settings Gear */}
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="lg:hidden p-2 rounded-xl text-[#918EA2] hover:text-[#E3E1EC] hover:bg-[#161619] transition-colors"
-              title="Settings"
-            >
-              <Settings className="w-5 h-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleOpenSettings}
+            className="lg:hidden p-2 rounded-xl text-[#918EA2] hover:text-[#E3E1EC] hover:bg-[#161619] transition-colors"
+            title="Settings"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
 
           {/* 3-dots Menu if passed directly to header */}
           {moreMenuItems.length > 0 && (

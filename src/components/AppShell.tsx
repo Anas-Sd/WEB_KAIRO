@@ -1,32 +1,35 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useTaskStore } from "@/store/useTaskStore";
 import { useListStore } from "@/store/useListStore";
 import { useHabitStore } from "@/store/useHabitStore";
+import { useUiStore } from "@/store/useUiStore";
 import { Sidebar, BottomNav } from "@/components/Navigation";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { UndoSnackbar } from "@/components/UndoSnackbar";
 
 interface AppShellProps {
-  children: (props: { onOpenSettings: () => void }) => React.ReactNode;
+  children: React.ReactNode | ((props: { onOpenSettings: () => void }) => React.ReactNode);
 }
 
 export function AppShell({ children }: AppShellProps) {
   const router = useRouter();
   const { user, isInitialized, initSession } = useAuthStore();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { settingsOpen, setSettingsOpen, openSettings } = useUiStore();
 
   const { fetchTasks, subscribeRealtime: subTasks } = useTaskStore();
-  const { fetchLists, fetchItems, subscribeRealtime: subLists } = useListStore();
+  const { fetchLists, fetchItems, fetchListPins, subscribeRealtime: subLists } = useListStore();
   const { fetchHabits, fetchLogs, subscribeRealtime: subHabits, autoMarkMissedPastDays } =
     useHabitStore();
 
   useEffect(() => {
-    initSession();
-  }, [initSession]);
+    if (!isInitialized) {
+      initSession();
+    }
+  }, [isInitialized, initSession]);
 
   useEffect(() => {
     if (isInitialized && !user?.code) {
@@ -34,13 +37,14 @@ export function AppShell({ children }: AppShellProps) {
     }
   }, [isInitialized, user, router]);
 
-  // Initial data fetch and realtime sync setup
+  // Initial data fetch and persistent realtime sync setup
   useEffect(() => {
     if (!user?.code) return;
 
     fetchTasks(user.code);
     fetchLists(user.code);
     fetchItems(user.code);
+    fetchListPins(user.code);
     fetchHabits(user.code);
     fetchLogs(user.code).then(() => {
       autoMarkMissedPastDays(user.code);
@@ -56,6 +60,7 @@ export function AppShell({ children }: AppShellProps) {
         fetchTasks(user.code);
         fetchLists(user.code);
         fetchItems(user.code);
+        fetchListPins(user.code);
         fetchHabits(user.code);
         fetchLogs(user.code);
       }
@@ -91,6 +96,7 @@ export function AppShell({ children }: AppShellProps) {
     fetchTasks,
     fetchLists,
     fetchItems,
+    fetchListPins,
     fetchHabits,
     fetchLogs,
     autoMarkMissedPastDays,
@@ -110,11 +116,11 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="min-h-screen bg-[#09090B] flex flex-col lg:flex-row text-[#E3E1EC]">
       {/* Desktop Sidebar */}
-      <Sidebar onOpenSettings={() => setSettingsOpen(true)} />
+      <Sidebar onOpenSettings={openSettings} />
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-8">
-        {children({ onOpenSettings: () => setSettingsOpen(true) })}
+        {typeof children === "function" ? children({ onOpenSettings: openSettings }) : children}
       </main>
 
       {/* Mobile Bottom Navigation */}

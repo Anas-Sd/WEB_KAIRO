@@ -44,7 +44,7 @@ interface TaskStoreState {
   undoAction: { message: string; run: () => Promise<void> } | null;
 
   // Actions
-  fetchTasks: (userCode: string) => Promise<void>;
+  fetchTasks: (userCode: string, force?: boolean) => Promise<void>;
   subscribeRealtime: (userCode: string) => () => void;
   createTask: (userCode: string, payload: Partial<Task>) => Promise<Task | null>;
   updateTask: (userCode: string, taskId: string, patch: Partial<Task>) => Promise<void>;
@@ -207,6 +207,11 @@ export function getAncestorIds(taskId: string, allTasks: Task[]): string[] {
   return ancestors;
 }
 
+let tasksInFlight: Promise<void> | null = null;
+let tasksLastFetchedAt = 0;
+let tasksLastUserCode = "";
+const TASKS_FETCH_COOLDOWN_MS = 8000;
+
 export const useTaskStore = create<TaskStoreState>((set, get) => ({
   tasks: [],
   isLoading: false,
@@ -221,83 +226,102 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
   recentTones: [{ title: "Default Alarm Tone", uri: null }],
   undoAction: null,
 
-  fetchTasks: async (userCode: string) => {
+  fetchTasks: async (userCode: string, force = false) => {
     if (!userCode) return;
+    if (tasksInFlight && tasksLastUserCode === userCode) {
+      return tasksInFlight;
+    }
+    const now = Date.now();
+    if (
+      !force &&
+      tasksLastUserCode === userCode &&
+      get().tasks.length > 0 &&
+      now - tasksLastFetchedAt < TASKS_FETCH_COOLDOWN_MS
+    ) {
+      return;
+    }
     if (get().tasks.length === 0) {
       set({ isLoading: true, error: null });
     }
-    try {
-      const { data, error } = await supabase
-        .from("tasks")
-        .select("*")
-        .eq("user_code", userCode)
-        .order("position", { ascending: true });
+    tasksLastUserCode = userCode;
+    tasksInFlight = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("tasks")
+          .select("*")
+          .eq("user_code", userCode)
+          .order("position", { ascending: true });
 
-      if (error) {
-        set({ error: error.message, isLoading: false });
-        return;
-      }
-
-      const fetchedTasks = (data || [])
-        .filter((row: TaskDto) => !row.id.startsWith("sys_") && row.title !== "__SYSTEM_RECENT_TONES__")
-        .map(dtoToTask);
-
-      const currentTasks = get().tasks;
-      const currentMap = new Map(currentTasks.map((t) => [t.id, t]));
-
-      // Merge: preserve local optimistic updates if local updatedAt is newer than server record
-      const mergedTasks = fetchedTasks.map((serverTask) => {
-        const local = currentMap.get(serverTask.id);
-        if (local && (local.updatedAt || 0) > (serverTask.updatedAt || 0)) {
-          return local;
+        if (error) {
+          set({ error: error.message, isLoading: false });
+          return;
         }
-        return serverTask;
-      });
 
-      // Preserve newly created local tasks not yet returned by server
-      for (const local of currentTasks) {
-        if (!mergedTasks.some((t) => t.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
-          mergedTasks.push(local);
+        const fetchedTasks = (data || [])
+          .filter((row: TaskDto) => !row.id.startsWith("sys_") && row.title !== "__SYSTEM_RECENT_TONES__")
+          .map(dtoToTask);
+
+        const currentTasks = get().tasks;
+        const currentMap = new Map(currentTasks.map((t) => [t.id, t]));
+
+        // Merge: preserve local optimistic updates if local updatedAt is newer than server record
+        const mergedTasks = fetchedTasks.map((serverTask) => {
+          const local = currentMap.get(serverTask.id);
+          if (local && (local.updatedAt || 0) > (serverTask.updatedAt || 0)) {
+            return local;
+          }
+          return serverTask;
+        });
+
+        // Preserve newly created local tasks not yet returned by server
+        for (const local of currentTasks) {
+          if (!mergedTasks.some((t) => t.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+            mergedTasks.push(local);
+          }
         }
-      }
 
-      const tasks = mergedTasks;
+        const tasks = mergedTasks;
 
-      // Extract unique recent tones
-      const tonesMap = new Map<string, ToneOption>();
-      tonesMap.set("default", { title: "Default Alarm Tone", uri: null });
-      for (const t of tasks) {
-        if (t.alarmToneTitle) {
-          tonesMap.set(t.alarmToneTitle, {
-            title: t.alarmToneTitle,
-            uri: t.alarmToneUri,
-          });
+        // Extract unique recent tones
+        const tonesMap = new Map<string, ToneOption>();
+        tonesMap.set("default", { title: "Default Alarm Tone", uri: null });
+        for (const t of tasks) {
+          if (t.alarmToneTitle) {
+            tonesMap.set(t.alarmToneTitle, {
+              title: t.alarmToneTitle,
+              uri: t.alarmToneUri,
+            });
+          }
         }
+
+        const nextRecentTones = Array.from(tonesMap.values());
+        const currentTones = get().recentTones;
+        const tonesChanged =
+          currentTones.length !== nextRecentTones.length ||
+          currentTones.some(
+            (tone, i) =>
+              tone.title !== nextRecentTones[i]?.title || tone.uri !== nextRecentTones[i]?.uri
+          );
+
+        tasksLastFetchedAt = Date.now();
+        set({
+          tasks,
+          isLoading: false,
+          ...(tonesChanged ? { recentTones: nextRecentTones } : {}),
+        });
+
+        // Automatically inspect and roll over any overdue recurring tasks from past days
+        get().processOverdueRecurringTasks(userCode).catch(() => {});
+      } catch (err: unknown) {
+        set({
+          error: err instanceof Error ? err.message : "Failed to load tasks",
+          isLoading: false,
+        });
+      } finally {
+        tasksInFlight = null;
       }
-
-      const nextRecentTones = Array.from(tonesMap.values());
-      const currentTones = get().recentTones;
-      const tonesChanged =
-        currentTones.length !== nextRecentTones.length ||
-        currentTones.some(
-          (tone, i) =>
-            tone.title !== nextRecentTones[i]?.title || tone.uri !== nextRecentTones[i]?.uri
-        );
-
-      set({
-        tasks,
-        isLoading: false,
-        ...(tonesChanged ? { recentTones: nextRecentTones } : {}),
-      });
-
-      // Automatically inspect and roll over any overdue recurring tasks from past days
-      get().processOverdueRecurringTasks(userCode).catch(() => {});
-    } catch (err: unknown) {
-      set({
-        error: err instanceof Error ? err.message : "Failed to load tasks",
-        isLoading: false,
-      });
-    }
+    })();
+    return tasksInFlight;
   },
 
   subscribeRealtime: (userCode: string) => {

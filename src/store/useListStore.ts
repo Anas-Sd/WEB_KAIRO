@@ -18,7 +18,7 @@ interface ListStoreState {
   // PIN Lock & Unlocked State
   lockedListPins: Record<string, string>; // listId -> pin
   unlockedListIds: Set<string>; // Session-based set of unlocked listIds
-  fetchListPins: (userCode: string) => Promise<void>;
+  fetchListPins: (userCode: string, force?: boolean) => Promise<void>;
   setListPin: (userCode: string, listId: string, pin: string) => Promise<void>;
   removeListPin: (userCode: string, listId: string) => Promise<void>;
   unlockListTemporarily: (listId: string) => void;
@@ -35,8 +35,8 @@ interface ListStoreState {
   removeImageFromItem: (userCode: string, itemId: string, imageIndex: number) => Promise<void>;
 
   // Actions
-  fetchLists: (userCode: string) => Promise<void>;
-  fetchItems: (userCode: string) => Promise<void>;
+  fetchLists: (userCode: string, force?: boolean) => Promise<void>;
+  fetchItems: (userCode: string, force?: boolean) => Promise<void>;
   subscribeRealtime: (userCode: string) => () => void;
   createList: (userCode: string, name: string, iconName: string, images?: string[]) => Promise<TaskList | null>;
   updateList: (userCode: string, id: string, name: string, iconName: string, images?: string[]) => Promise<void>;
@@ -238,6 +238,17 @@ export function getItemDescendantIds(itemId: string, allItems: ListItem[]): Set<
   return result;
 }
 
+let listsInFlight: Promise<void> | null = null;
+let listsLastFetchedAt = 0;
+let listsLastUserCode = "";
+let itemsInFlight: Promise<void> | null = null;
+let itemsLastFetchedAt = 0;
+let itemsLastUserCode = "";
+let pinsInFlight: Promise<void> | null = null;
+let pinsLastFetchedAt = 0;
+let pinsLastUserCode = "";
+const LIST_FETCH_COOLDOWN_MS = 8000;
+
 export const useListStore = create<ListStoreState>((set, get) => ({
   lists: [],
   items: [],
@@ -368,27 +379,39 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     await get().updateItem(userCode, itemId, { images: updated });
   },
 
-  fetchListPins: async (userCode: string) => {
+  fetchListPins: async (userCode: string, force = false) => {
     if (!userCode) return;
-    try {
-      const configId = `sys_kairo_list_pins_${userCode}`;
-      const { data, error } = await supabase
-        .from("tasks")
-        .select("notes")
-        .eq("id", configId)
-        .maybeSingle();
-
-      if (!error && data && data.notes) {
-        try {
-          const parsed = JSON.parse(data.notes);
-          if (parsed && typeof parsed === "object") {
-            set({ lockedListPins: parsed });
-          }
-        } catch {}
-      }
-    } catch (e) {
-      console.error("Error fetching list pins:", e);
+    if (pinsInFlight && pinsLastUserCode === userCode) return pinsInFlight;
+    const now = Date.now();
+    if (!force && pinsLastUserCode === userCode && now - pinsLastFetchedAt < LIST_FETCH_COOLDOWN_MS) {
+      return;
     }
+    pinsLastUserCode = userCode;
+    pinsInFlight = (async () => {
+      try {
+        const configId = `sys_kairo_list_pins_${userCode}`;
+        const { data, error } = await supabase
+          .from("tasks")
+          .select("notes")
+          .eq("id", configId)
+          .maybeSingle();
+
+        pinsLastFetchedAt = Date.now();
+        if (!error && data && data.notes) {
+          try {
+            const parsed = JSON.parse(data.notes);
+            if (parsed && typeof parsed === "object") {
+              set({ lockedListPins: parsed });
+            }
+          } catch {}
+        }
+      } catch (e) {
+        console.error("Error fetching list pins:", e);
+      } finally {
+        pinsInFlight = null;
+      }
+    })();
+    return pinsInFlight;
   },
 
   setListPin: async (userCode: string, listId: string, pin: string) => {
@@ -469,85 +492,119 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     return !get().unlockedListIds.has(listId);
   },
 
-  fetchLists: async (userCode: string) => {
+  fetchLists: async (userCode: string, force = false) => {
     if (!userCode) return;
+    if (listsInFlight && listsLastUserCode === userCode) return listsInFlight;
+    const now = Date.now();
+    if (
+      !force &&
+      listsLastUserCode === userCode &&
+      get().lists.length > 0 &&
+      now - listsLastFetchedAt < LIST_FETCH_COOLDOWN_MS
+    ) {
+      return;
+    }
     if (get().lists.length === 0) {
       set({ isLoading: true, error: null });
     }
-    try {
-      const { data, error } = await supabase
-        .from("task_lists")
-        .select("*")
-        .eq("user_code", userCode)
-        .order("position", { ascending: true });
+    listsLastUserCode = userCode;
+    listsInFlight = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("task_lists")
+          .select("*")
+          .eq("user_code", userCode)
+          .order("position", { ascending: true });
 
-      if (error) {
-        set({ error: error.message, isLoading: false });
-        return;
-      }
-      const fetchedLists = (data || []).map(dtoListToDomain);
-      const currentLists = get().lists;
-      const currentMap = new Map(currentLists.map((l) => [l.id, l]));
-      const mergedLists = fetchedLists.map((serverList) => {
-        const local = currentMap.get(serverList.id);
-        if (local && (local.updatedAt || 0) > (serverList.updatedAt || 0)) {
-          return local;
+        if (error) {
+          set({ error: error.message, isLoading: false });
+          return;
         }
-        return serverList;
-      });
-      for (const local of currentLists) {
-        if (!mergedLists.some((l) => l.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
-          mergedLists.push(local);
+        const fetchedLists = (data || []).map(dtoListToDomain);
+        const currentLists = get().lists;
+        const currentMap = new Map(currentLists.map((l) => [l.id, l]));
+        const mergedLists = fetchedLists.map((serverList) => {
+          const local = currentMap.get(serverList.id);
+          if (local && (local.updatedAt || 0) > (serverList.updatedAt || 0)) {
+            return local;
+          }
+          return serverList;
+        });
+        for (const local of currentLists) {
+          if (!mergedLists.some((l) => l.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+            mergedLists.push(local);
+          }
         }
+        const allListImages = get().listImages;
+        const finalLists = mergedLists.map((l) => ({
+          ...l,
+          images: l.images && l.images.length > 0 ? l.images : (allListImages[l.id] || []),
+        }));
+        listsLastFetchedAt = Date.now();
+        set({ lists: finalLists, isLoading: false });
+        // Also fetch latest cloud list images
+        get().fetchListImages(userCode);
+      } catch (err: unknown) {
+        set({
+          error: err instanceof Error ? err.message : "Failed to load lists",
+          isLoading: false,
+        });
+      } finally {
+        listsInFlight = null;
       }
-      const allListImages = get().listImages;
-      const finalLists = mergedLists.map((l) => ({
-        ...l,
-        images: l.images && l.images.length > 0 ? l.images : (allListImages[l.id] || []),
-      }));
-      set({ lists: finalLists, isLoading: false });
-      // Also fetch latest cloud list images
-      get().fetchListImages(userCode);
-    } catch (err: unknown) {
-      set({
-        error: err instanceof Error ? err.message : "Failed to load lists",
-        isLoading: false,
-      });
-    }
+    })();
+    return listsInFlight;
   },
 
-  fetchItems: async (userCode: string) => {
+  fetchItems: async (userCode: string, force = false) => {
     if (!userCode) return;
-    try {
-      const { data, error } = await supabase
-        .from("list_items")
-        .select("*")
-        .eq("user_code", userCode)
-        .order("position", { ascending: true });
-
-      if (error) {
-        console.error("Failed to load list items:", error);
-        return;
-      }
-      const fetchedItems = (data || []).map(dtoItemToDomain);
-      const currentItems = get().items;
-      const currentMap = new Map(currentItems.map((i) => [i.id, i]));
-      const mergedItems = fetchedItems.map((serverItem) => {
-        const local = currentMap.get(serverItem.id);
-        if (local && (local.updatedAt || 0) > (serverItem.updatedAt || 0)) {
-          return local;
-        }
-        return serverItem;
-      });
-      for (const local of currentItems) {
-        if (!mergedItems.some((i) => i.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
-          mergedItems.push(local);
-        }
-      }
-      set({ items: mergedItems });
-    } catch (err) {
-      console.error("Error loading items:", err);
+    if (itemsInFlight && itemsLastUserCode === userCode) return itemsInFlight;
+    const now = Date.now();
+    if (
+      !force &&
+      itemsLastUserCode === userCode &&
+      get().items.length > 0 &&
+      now - itemsLastFetchedAt < LIST_FETCH_COOLDOWN_MS
+    ) {
+      return;
     }
+    itemsLastUserCode = userCode;
+    itemsInFlight = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("list_items")
+          .select("*")
+          .eq("user_code", userCode)
+          .order("position", { ascending: true });
+
+        if (error) {
+          console.error("Failed to load list items:", error);
+          return;
+        }
+        const fetchedItems = (data || []).map(dtoItemToDomain);
+        const currentItems = get().items;
+        const currentMap = new Map(currentItems.map((i) => [i.id, i]));
+        const mergedItems = fetchedItems.map((serverItem) => {
+          const local = currentMap.get(serverItem.id);
+          if (local && (local.updatedAt || 0) > (serverItem.updatedAt || 0)) {
+            return local;
+          }
+          return serverItem;
+        });
+        for (const local of currentItems) {
+          if (!mergedItems.some((i) => i.id === local.id) && Date.now() - (local.createdAt || 0) < 15000) {
+            mergedItems.push(local);
+          }
+        }
+        itemsLastFetchedAt = Date.now();
+        set({ items: mergedItems });
+      } catch (err) {
+        console.error("Error loading items:", err);
+      } finally {
+        itemsInFlight = null;
+      }
+    })();
+    return itemsInFlight;
   },
 
   subscribeRealtime: (userCode: string) => {
