@@ -72,12 +72,16 @@ export function Sidebar({ onOpenSettings }: NavigationProps) {
   return (
     <aside className="hidden lg:flex flex-col w-60 h-screen sticky top-0 bg-[#0C0C0F] border-r border-[#1C1C20] p-4 select-none">
       {/* KAIRO Logo */}
-      <div className="flex items-center gap-3 px-3 py-4 mb-4">
-        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#5A45FF] to-[#C5C0FF] flex items-center justify-center shadow-lg shadow-[#5A45FF]/20">
-          <span className="font-black text-black text-sm tracking-tighter">K</span>
+      <div className="flex items-center gap-3 px-2.5 py-4 mb-4">
+        <div className="w-10 h-10 rounded-full overflow-hidden bg-[#09090B] ring-1 ring-[#C5C0FF]/25 flex items-center justify-center shadow-lg shadow-[#5A45FF]/20 shrink-0">
+          <img
+            src="/kairo_logo.png"
+            alt="KAIRO"
+            className="w-full h-full object-cover scale-[1.28]"
+          />
         </div>
-        <div className="flex flex-col">
-          <span className="font-extrabold text-white text-lg tracking-wider">KAIRO</span>
+        <div className="flex flex-col min-w-0">
+          <span className="font-extrabold text-white text-lg tracking-wider leading-tight">KAIRO</span>
           <span className="text-[10px] text-[#918EA2] uppercase tracking-widest font-semibold">
             Productivity
           </span>

@@ -35,8 +35,12 @@ export default function LoginPage() {
       <div className="w-full max-w-sm flex flex-col items-center">
         {/* Logo and Brand */}
         <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#5A45FF] to-[#C5C0FF] flex items-center justify-center shadow-2xl shadow-[#5A45FF]/30 mb-4">
-            <span className="font-black text-black text-2xl tracking-tighter">K</span>
+          <div className="w-20 h-20 rounded-full overflow-hidden bg-[#09090B] ring-1 ring-[#C5C0FF]/25 flex items-center justify-center shadow-2xl shadow-[#5A45FF]/30 mb-4">
+            <img
+              src="/kairo_logo.png"
+              alt="KAIRO Logo"
+              className="w-full h-full object-cover scale-[1.28]"
+            />
           </div>
           <h1 className="text-3xl font-extrabold text-white tracking-wider">KAIRO</h1>
           <p className="text-sm text-[#918EA2] mt-1.5 text-center">
