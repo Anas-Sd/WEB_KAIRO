@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import {
   Calendar,
   Clock,
+  AlarmClock,
   Bell,
   Repeat,
   Folder,
@@ -22,11 +23,12 @@ import {
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Task } from "@/types";
-import { formatRemainingTime } from "@/lib/dateUtils";
+import { formatRemainingTime, getTaskAlarmTargetMillis } from "@/lib/dateUtils";
 import { CopyButton } from "./CopyButton";
 
 interface TaskCardProps {
   task: Task;
+  nowMillis?: number;
   isOverdue?: boolean;
   hasSubtasks: boolean;
   subtaskProgress?: { done: number; total: number };
@@ -48,6 +50,7 @@ interface TaskCardProps {
 
 export function TaskCard({
   task,
+  nowMillis,
   isOverdue = false,
   hasSubtasks,
   subtaskProgress,
@@ -93,10 +96,12 @@ export function TaskCard({
     }
   };
 
-  // Snooze status
-  const now = Date.now();
+  // Snooze & upcoming alarm countdown status
+  const now = nowMillis ?? Date.now();
   const isSnoozed = !!(task.snoozeUntilMillis && task.snoozeUntilMillis > now && !task.isCompleted);
   const snoozeCountdown = isSnoozed ? formatRemainingTime(task.snoozeUntilMillis!, now) : null;
+  const alarmTargetMillis = !task.isCompleted && !isSnoozed ? getTaskAlarmTargetMillis(task, now) : null;
+  const alarmCountdown = alarmTargetMillis ? formatRemainingTime(alarmTargetMillis, now) : null;
 
   return (
     <div
@@ -175,6 +180,14 @@ export function TaskCard({
 
         {/* Capsules */}
         <div className="flex flex-wrap items-center gap-1.5 mt-2">
+          {/* Next Alarm Countdown Capsule (matching Android "In ...") */}
+          {!isSnoozed && alarmCountdown && !task.isCompleted && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#0F172A] text-[#38BDF8] border border-[#0284C7]/50">
+              <AlarmClock className="w-3 h-3 text-[#38BDF8]" />
+              <span>In {alarmCountdown}</span>
+            </span>
+          )}
+
           {/* Due date capsule */}
           {task.dueDate && (
             <span

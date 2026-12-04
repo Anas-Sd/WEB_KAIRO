@@ -8,6 +8,7 @@ import { Task } from "@/types";
 
 interface SortableTaskCardProps {
   task: Task;
+  nowMillis?: number;
   isOverdue?: boolean;
   hasSubtasks: boolean;
   subtaskProgress?: { done: number; total: number };

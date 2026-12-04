@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
+import { format } from "date-fns";
 import {
   DndContext,
   closestCenter,
@@ -16,7 +17,7 @@ import {
   verticalListSortingStrategy,
   arrayMove,
 } from "@dnd-kit/sortable";
-import { CheckSquare, RefreshCw, Download, Plus, Search } from "lucide-react";
+import { CheckSquare, RefreshCw, Download, Plus, Search, AlarmClock } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { TaskFilterBar } from "@/components/TaskFilterBar";
 import { TaskSectionHeader } from "@/components/TaskSectionHeader";
@@ -40,6 +41,8 @@ import {
   getNextUpcomingAlarm,
   parseDueDateMillis,
   getTaskSortDueMillis,
+  formatRemainingTime,
+  formatDisplayDate,
 } from "@/lib/dateUtils";
 
 export default function TasksPage() {
@@ -257,15 +260,31 @@ export default function TasksPage() {
     return map;
   }, [tasks]);
 
+  // Live ticker for countdown badges & next alarm banner (every 30s, synced with Android)
+  const [tickerMillis, setTickerMillis] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => {
+      setTickerMillis(Date.now());
+    }, 30_000);
+    return () => clearInterval(id);
+  }, []);
+
   // Next upcoming alarm
   const nextAlarmInfo = useMemo(() => {
-    const closest = getNextUpcomingAlarm(tasks);
+    const activeTasks = tasks.filter((t) => !t.id.startsWith("snapshot_"));
+    const closest = getNextUpcomingAlarm(activeTasks, tickerMillis);
     if (!closest) return null;
+    const countdownText = formatRemainingTime(closest.triggerMillis, tickerMillis);
+    if (!countdownText) return null;
     return {
+      task: closest.task,
       taskTitle: closest.task.title,
       triggerMillis: closest.triggerMillis,
+      countdownText,
+      targetTimeFormatted: format(new Date(closest.triggerMillis), "h:mm a"),
+      targetDateFormatted: formatDisplayDate(null, closest.triggerMillis),
     };
-  }, [tasks]);
+  }, [tasks, tickerMillis]);
 
   // Hierarchy map for search "↳ Parent Name" link
   const tasksById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
@@ -359,6 +378,30 @@ export default function TasksPage() {
               onSelectCrumb={setBreadcrumb}
             />
 
+            {/* Next Upcoming Alarm Summary Banner */}
+            {nextAlarmInfo && (
+              <button
+                type="button"
+                onClick={() => setSelectedTaskForDetails(nextAlarmInfo.task)}
+                className="w-full mb-3 flex items-center gap-3 px-4 py-3 rounded-2xl bg-[#0F172A] border border-[#0284C7]/50 hover:border-[#38BDF8]/70 hover:bg-[#131F38] transition-all text-left group"
+              >
+                <div className="w-9 h-9 rounded-full bg-[#38BDF8]/15 border border-[#38BDF8]/30 flex items-center justify-center shrink-0">
+                  <AlarmClock className="w-4 h-4 text-[#38BDF8]" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-bold text-[#38BDF8] truncate">
+                    Next Alarm in {nextAlarmInfo.countdownText}
+                  </div>
+                  <div className="text-xs text-[#CBD5E1] truncate mt-0.5">
+                    {nextAlarmInfo.taskTitle} •{" "}
+                    {nextAlarmInfo.targetDateFormatted
+                      ? `${nextAlarmInfo.targetDateFormatted}, ${nextAlarmInfo.targetTimeFormatted}`
+                      : nextAlarmInfo.targetTimeFormatted}
+                  </div>
+                </div>
+              </button>
+            )}
+
             {/* Sections Accordion */}
             <div className="space-y-3 pb-24">
               {/* 1. SNOOZED SECTION */}
@@ -393,6 +436,7 @@ export default function TasksPage() {
                             <SortableTaskCard
                               key={task.id}
                               task={task}
+                              nowMillis={tickerMillis}
                               hasSubtasks={subtaskProgressMap.has(task.id)}
                               subtaskProgress={subtaskProgressMap.get(task.id)}
                               parentTitle={task.parentId ? tasksById.get(task.parentId)?.title : null}
@@ -453,6 +497,7 @@ export default function TasksPage() {
                             <SortableTaskCard
                               key={task.id}
                               task={task}
+                              nowMillis={tickerMillis}
                               isOverdue
                               hasSubtasks={subtaskProgressMap.has(task.id)}
                               subtaskProgress={subtaskProgressMap.get(task.id)}
@@ -522,6 +567,7 @@ export default function TasksPage() {
                               <SortableTaskCard
                                 key={task.id}
                                 task={task}
+                                nowMillis={tickerMillis}
                                 hasSubtasks={subtaskProgressMap.has(task.id)}
                                 subtaskProgress={subtaskProgressMap.get(task.id)}
                                 parentTitle={task.parentId ? tasksById.get(task.parentId)?.title : null}
@@ -591,6 +637,7 @@ export default function TasksPage() {
                               <SortableTaskCard
                                 key={task.id}
                                 task={task}
+                                nowMillis={tickerMillis}
                                 hasSubtasks={subtaskProgressMap.has(task.id)}
                                 subtaskProgress={subtaskProgressMap.get(task.id)}
                                 parentTitle={task.parentId ? tasksById.get(task.parentId)?.title : null}
@@ -660,6 +707,7 @@ export default function TasksPage() {
                               <SortableTaskCard
                                 key={task.id}
                                 task={task}
+                                nowMillis={tickerMillis}
                                 hasSubtasks={subtaskProgressMap.has(task.id)}
                                 subtaskProgress={subtaskProgressMap.get(task.id)}
                                 parentTitle={task.parentId ? tasksById.get(task.parentId)?.title : null}
