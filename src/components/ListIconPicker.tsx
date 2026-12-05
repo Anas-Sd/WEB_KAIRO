@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   List,
   CheckSquare,
@@ -67,6 +67,20 @@ interface ListIconPickerProps {
 }
 
 export function ListIconPicker({ selectedIcon, onSelectIcon }: ListIconPickerProps) {
+  const [customEmoji, setCustomEmoji] = useState("");
+  const currentCustom =
+    selectedIcon.startsWith("emoji:") &&
+    !EMOJIS.includes(selectedIcon.replace("emoji:", ""))
+      ? selectedIcon.replace("emoji:", "")
+      : "";
+
+  const handleApplyCustom = () => {
+    const trimmed = customEmoji.trim();
+    if (!trimmed) return;
+    onSelectIcon(`emoji:${trimmed}`);
+    setCustomEmoji("");
+  };
+
   return (
     <div className="space-y-3">
       {/* Material Icons */}
@@ -118,6 +132,31 @@ export function ListIconPicker({ selectedIcon, onSelectIcon }: ListIconPickerPro
             );
           })}
         </div>
+      </div>
+
+      {/* Custom Emoji */}
+      <div className="flex items-center gap-2 pt-1">
+        <input
+          type="text"
+          value={customEmoji}
+          onChange={(e) => setCustomEmoji(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              handleApplyCustom();
+            }
+          }}
+          placeholder={currentCustom ? `Custom: ${currentCustom}` : "Custom emoji (e.g. 🎯)"}
+          className="flex-1 bg-[#111114] border border-[#1C1C20] focus:border-[#C5C0FF] rounded-lg px-2.5 py-1.5 text-xs text-[#E3E1EC] placeholder-[#918EA2] focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={handleApplyCustom}
+          disabled={!customEmoji.trim()}
+          className="px-2.5 py-1.5 rounded-lg bg-[#252529] hover:bg-[#5A45FF] disabled:opacity-40 text-[11px] font-semibold text-[#E3E1EC] hover:text-white transition-colors cursor-pointer"
+        >
+          Use Emoji
+        </button>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import { X, Layers, Edit2, Info, FolderTree, Trash2, Check, Calendar } from "luc
 import { ListItem } from "@/types";
 import { getItemDescendantIds } from "@/store/useListStore";
 import { format, parseISO } from "date-fns";
+import { ListIconPicker, renderListIcon } from "./ListIconPicker";
 
 // ==========================================
 // ADD MULTIPLE ITEMS DIALOG
@@ -115,11 +116,19 @@ interface EditItemDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   item: ListItem | null;
+  hasSubtasks?: boolean;
   onSave: (patch: Partial<ListItem>) => Promise<void>;
 }
 
-export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDialogProps) {
+export function EditItemDialog({
+  open,
+  onOpenChange,
+  item,
+  hasSubtasks = false,
+  onSave,
+}: EditItemDialogProps) {
   const [title, setTitle] = useState("");
+  const [iconName, setIconName] = useState("list");
   const [notes, setNotes] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [saving, setSaving] = useState(false);
@@ -127,6 +136,7 @@ export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDia
   useEffect(() => {
     if (open && item) {
       setTitle(item.title);
+      setIconName(item.iconName || "list");
       setNotes(item.notes || "");
       setTargetDate(item.targetDate || "");
     }
@@ -138,6 +148,7 @@ export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDia
     try {
       await onSave({
         title: title.trim(),
+        ...(hasSubtasks ? { iconName: iconName || "list" } : {}),
         notes: notes.trim() || null,
         targetDate: targetDate || null,
       });
@@ -151,9 +162,16 @@ export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDia
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm animate-in fade-in" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-md bg-[#0C0C0F] border border-[#1C1C20] rounded-2xl p-6 shadow-2xl focus:outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#0C0C0F] border border-[#1C1C20] rounded-2xl p-6 shadow-2xl focus:outline-none">
           <div className="flex items-center justify-between pb-3 border-b border-[#1C1C20]">
-            <Dialog.Title className="text-base font-bold text-white">Edit List Item</Dialog.Title>
+            <Dialog.Title className="text-base font-bold text-white flex items-center gap-2.5">
+              {hasSubtasks && (
+                <div className="w-8 h-8 rounded-lg bg-[#5A45FF]/15 border border-[#5A45FF]/30 flex items-center justify-center text-[#C5C0FF] shrink-0">
+                  {renderListIcon(iconName, "w-4 h-4")}
+                </div>
+              )}
+              <span>{hasSubtasks ? "Edit Parent Item" : "Edit List Item"}</span>
+            </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
@@ -167,7 +185,7 @@ export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDia
           <div className="space-y-4 my-4">
             <div>
               <label className="text-xs font-semibold text-[#918EA2] block mb-1.5 uppercase tracking-wider">
-                Item Title
+                {hasSubtasks ? "Parent Item Name" : "Item Title"}
               </label>
               <input
                 type="text"
@@ -177,6 +195,17 @@ export function EditItemDialog({ open, onOpenChange, item, onSave }: EditItemDia
                 autoFocus
               />
             </div>
+
+            {hasSubtasks && (
+              <div className="pt-2 border-t border-[#1C1C20]">
+                <label className="text-xs font-semibold text-[#918EA2] block mb-2 uppercase tracking-wider">
+                  Select Icon / Emoji
+                </label>
+                <div className="p-3 bg-[#161619] rounded-xl border border-[#1C1C20]">
+                  <ListIconPicker selectedIcon={iconName} onSelectIcon={setIconName} />
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-semibold text-[#918EA2] block mb-1.5 uppercase tracking-wider">

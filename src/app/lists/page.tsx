@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   FileText,
   FolderTree,
+  Edit2,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -398,7 +399,10 @@ export default function ListsPage() {
         if (fresh) nextBreadcrumbs.push(fresh);
         else break;
       }
-      if (nextBreadcrumbs.length !== itemBreadcrumbs.length) {
+      if (
+        nextBreadcrumbs.length !== itemBreadcrumbs.length ||
+        nextBreadcrumbs.some((nb, idx) => nb !== itemBreadcrumbs[idx])
+      ) {
         setItemBreadcrumbs(nextBreadcrumbs);
       }
     }
@@ -483,10 +487,17 @@ export default function ListsPage() {
   };
 
   const currentStats = currentList ? listStatsMap.get(currentList.id) : null;
-  const currentPercent =
-    currentStats && currentStats.total > 0
-      ? Math.round((currentStats.completed / currentStats.total) * 100)
+  const headerStats = currentParent
+    ? subtaskStatsMap.get(currentParent.id) || { total: 0, completed: 0 }
+    : currentStats;
+  const headerPercent =
+    headerStats && headerStats.total > 0
+      ? Math.round((headerStats.completed / headerStats.total) * 100)
       : 0;
+  const headerTitle = currentParent?.title || currentList?.name || "";
+  const headerIcon = currentParent
+    ? currentParent.iconName || "list"
+    : currentList?.iconName || "list";
 
   return (
         <div className="flex-1 flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-6">
@@ -798,15 +809,15 @@ export default function ListsPage() {
                     </button>
 
                     <div className="w-8 h-8 rounded-xl bg-[#161619] border border-[#1C1C20] flex items-center justify-center text-[#C5C0FF] shrink-0">
-                      {renderListIcon(currentList?.iconName || "list", "w-4 h-4")}
+                      {renderListIcon(headerIcon, "w-4 h-4")}
                     </div>
 
                     <div className="truncate">
                       <h2 className="text-base font-bold text-white truncate">
-                        {currentList?.name}
+                        {headerTitle}
                       </h2>
                       <span className="text-[11px] text-[#918EA2]">
-                        {currentStats?.completed || 0}/{currentStats?.total || 0} completed{currentStats && currentStats.total > 0 ? ` · ${currentPercent}%` : ""}
+                        {headerStats?.completed || 0}/{headerStats?.total || 0} completed{headerStats && headerStats.total > 0 ? ` · ${headerPercent}%` : ""}
                       </span>
                     </div>
                   </div>
@@ -819,7 +830,7 @@ export default function ListsPage() {
                         type="text"
                         value={itemSearchQuery}
                         onChange={(e) => setItemSearchQuery(e.target.value)}
-                        placeholder="Search items in this list..."
+                        placeholder={currentParent ? `Search in ${currentParent.title}...` : "Search items in this list..."}
                         className="w-full bg-[#111114] border border-[#1C1C20] hover:border-[#474556]/50 focus:border-[#C5C0FF] rounded-xl pl-9 pr-8 py-2 text-xs sm:text-sm text-[#E3E1EC] placeholder-[#918EA2] transition-colors focus:outline-none"
                       />
                       {itemSearchQuery && (
@@ -851,6 +862,25 @@ export default function ListsPage() {
                           sideOffset={6}
                           className="z-50 min-w-[180px] bg-[#1C1C20] border border-[#474556]/40 rounded-xl p-1 shadow-2xl animate-in fade-in-80"
                         >
+                          {currentParent ? (
+                            <DropdownMenu.Item
+                              onClick={() => setItemToEdit(currentParent)}
+                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                            >
+                              <Edit2 className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                              <span>Edit Parent</span>
+                            </DropdownMenu.Item>
+                          ) : (
+                            currentList && (
+                              <DropdownMenu.Item
+                                onClick={() => setListToEdit(currentList)}
+                                className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                              >
+                                <Edit2 className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                                <span>Edit List</span>
+                              </DropdownMenu.Item>
+                            )
+                          )}
                           {currentList && !isListLocked(currentList.id) && (
                             <DropdownMenu.Item
                               onClick={() => {
@@ -1237,6 +1267,7 @@ export default function ListsPage() {
             open={!!itemToEdit}
             onOpenChange={(open) => !open && setItemToEdit(null)}
             item={itemToEdit}
+            hasSubtasks={itemToEdit ? items.some((i) => i.parentId === itemToEdit.id) : false}
             onSave={async (patch) => {
               if (itemToEdit) {
                 await updateItem(userCode, itemToEdit.id, patch);
