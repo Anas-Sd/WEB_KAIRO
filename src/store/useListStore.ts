@@ -53,6 +53,11 @@ interface ListStoreState {
     sourceListIds: string[],
     targetListId: string
   ) => Promise<void>;
+  copyListsIntoList: (
+    userCode: string,
+    sourceListIds: string[],
+    targetListId: string
+  ) => Promise<void>;
 
   // List Item Actions
   createItem: (
@@ -93,6 +98,13 @@ interface ListStoreState {
     targetListId: string,
     newParentId: string | null,
     moveSubtasks: boolean
+  ) => Promise<void>;
+  copyItemsToParent: (
+    userCode: string,
+    itemIds: string[],
+    targetListId: string,
+    newParentId: string | null,
+    copySubtasks: boolean
   ) => Promise<void>;
   convertItemToStandaloneList: (
     userCode: string,
@@ -906,6 +918,110 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     await get().moveListsIntoList(userCode, [sourceListId], targetListId);
   },
 
+  copyListsIntoList: async (
+    userCode: string,
+    sourceListIds: string[],
+    targetListId: string
+  ) => {
+    const validSourceIds = sourceListIds.filter((id) => id !== targetListId);
+    if (validSourceIds.length === 0) return;
+
+    const currentLists = get().lists;
+    const targetList = currentLists.find((l) => l.id === targetListId);
+    if (!targetList) return;
+
+    const sourceLists = currentLists.filter((l) => validSourceIds.includes(l.id));
+    if (sourceLists.length === 0) return;
+
+    const currentItems = get().items;
+    const targetItems = currentItems.filter((i) => i.listId === targetListId);
+    let nextPosition = targetItems.length;
+    const now = Date.now();
+
+    const allNewParentItems: ListItem[] = [];
+    const allClonedItems: ListItem[] = [];
+
+    sourceLists.forEach((sourceList, listIdx) => {
+      const sourceItems = currentItems
+        .filter((i) => i.listId === sourceList.id)
+        .sort((a, b) => a.position - b.position);
+
+      const parentItem: ListItem = {
+        id: crypto.randomUUID(),
+        userCode,
+        listId: targetListId,
+        parentId: null,
+        title: sourceList.name,
+        iconName: sourceList.iconName || "list",
+        notes: null,
+        targetDate: null,
+        targetDateMillis: null,
+        isCompleted: false,
+        position: nextPosition++,
+        completedAt: null,
+        createdAt: now + listIdx,
+        updatedAt: now + listIdx,
+      };
+      allNewParentItems.push(parentItem);
+
+      const idMap = new Map<string, string>();
+      for (const item of sourceItems) {
+        idMap.set(item.id, crypto.randomUUID());
+      }
+
+      // Breadth-first order so parent clones always precede their child clones
+      const visited = new Set<string>();
+      const queue: ListItem[] = sourceItems.filter((i) => !i.parentId || !idMap.has(i.parentId));
+      while (queue.length > 0) {
+        const src = queue.shift()!;
+        if (visited.has(src.id)) continue;
+        visited.add(src.id);
+
+        const newId = idMap.get(src.id)!;
+        const newParentId = src.parentId && idMap.has(src.parentId) ? idMap.get(src.parentId)! : parentItem.id;
+        allClonedItems.push({
+          ...src,
+          id: newId,
+          userCode,
+          listId: targetListId,
+          parentId: newParentId,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        for (const child of sourceItems) {
+          if (child.parentId === src.id && !visited.has(child.id)) {
+            queue.push(child);
+          }
+        }
+      }
+    });
+
+    set((state) => ({
+      items: [...state.items, ...allNewParentItems, ...allClonedItems],
+      selectedListIds: new Set(),
+      isSelectionMode: false,
+    }));
+
+    if (allNewParentItems.length > 0) {
+      const { error: parentErr } = await supabase
+        .from("list_items")
+        .insert(allNewParentItems.map(itemDomainToDto));
+      if (parentErr) {
+        console.error("Failed to insert copied list parent items in Supabase:", parentErr);
+      }
+    }
+
+    if (allClonedItems.length > 0) {
+      const { error: childErr } = await supabase
+        .from("list_items")
+        .insert(allClonedItems.map(itemDomainToDto));
+      if (childErr) {
+        console.error("Failed to insert copied list items in Supabase:", childErr);
+      }
+    }
+  },
+
   // List Items
   createItem: async (
     userCode: string,
@@ -1410,6 +1526,99 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           updated_at: now,
         })
         .eq("id", itm.id);
+    }
+  },
+
+  copyItemsToParent: async (
+    userCode: string,
+    itemIds: string[],
+    targetListId: string,
+    newParentId: string | null,
+    copySubtasks: boolean
+  ) => {
+    if (itemIds.length === 0) return;
+    const all = get().items;
+    const now = Date.now();
+    const itemSet = new Set(itemIds);
+    const byId = new Map(all.map((i) => [i.id, i]));
+
+    // Determine root items to clone
+    const topRoots = all
+      .filter((item) => {
+        if (!itemSet.has(item.id)) return false;
+        if (!copySubtasks) return true;
+        // Skip items whose ancestor is also selected when copying full subtrees
+        let curr = item.parentId;
+        const visited = new Set<string>([item.id]);
+        while (curr && !visited.has(curr)) {
+          visited.add(curr);
+          if (itemSet.has(curr)) return false;
+          curr = byId.get(curr)?.parentId || null;
+        }
+        return true;
+      })
+      .sort((a, b) => a.position - b.position);
+
+    if (topRoots.length === 0) return;
+
+    const existingSiblings = all.filter(
+      (i) => i.listId === targetListId && (i.parentId || null) === newParentId
+    );
+    let nextRootPos =
+      existingSiblings.length > 0
+        ? Math.max(...existingSiblings.map((s) => s.position)) + 1
+        : 0;
+
+    // Collect items to clone via BFS waves so parents always precede children
+    const topRootIds = new Set(topRoots.map((r) => r.id));
+    const idMap = new Map<string, string>();
+    const waves: ListItem[][] = [];
+
+    let currentWave = topRoots;
+    const collected = new Set<string>();
+    while (currentWave.length > 0) {
+      for (const src of currentWave) {
+        collected.add(src.id);
+        idMap.set(src.id, crypto.randomUUID());
+      }
+
+      const clonedWave = currentWave.map((src, idx) => {
+        const isRoot = topRootIds.has(src.id);
+        return {
+          ...src,
+          id: idMap.get(src.id)!,
+          userCode,
+          listId: targetListId,
+          parentId: isRoot ? newParentId : idMap.get(src.parentId!) || newParentId,
+          position: isRoot ? nextRootPos++ : src.position,
+          createdAt: now + idx,
+          updatedAt: now + idx,
+        };
+      });
+      waves.push(clonedWave);
+
+      if (!copySubtasks) break;
+      const parentWaveIds = new Set(currentWave.map((s) => s.id));
+      currentWave = all
+        .filter((i) => i.parentId && parentWaveIds.has(i.parentId) && !collected.has(i.id))
+        .sort((a, b) => a.position - b.position);
+    }
+
+    const allCloned = waves.flat();
+
+    set((state) => ({
+      items: [...state.items, ...allCloned],
+      selectedItemIds: new Set(),
+      isSelectionMode: false,
+    }));
+
+    for (const wave of waves) {
+      const { error } = await supabase
+        .from("list_items")
+        .insert(wave.map(itemDomainToDto));
+      if (error) {
+        console.error("Failed to insert copied list items in Supabase:", error);
+      }
     }
   },
 

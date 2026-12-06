@@ -198,6 +198,7 @@ export default function ListsPage() {
     reorderLists,
     moveListIntoList,
     moveListsIntoList,
+    copyListsIntoList,
     createItem,
     createMultipleItems,
     updateItem,
@@ -208,6 +209,7 @@ export default function ListsPage() {
     adjustItemParent,
     batchAdjustItemParent,
     moveItemsToParent,
+    copyItemsToParent,
     convertItemToStandaloneList,
     convertLeafToParentWithSubtasks,
     reorderItems,
@@ -235,6 +237,7 @@ export default function ListsPage() {
   const [listForDetails, setListForDetails] = useState<TaskList | null>(null);
   const [listToAdjustParent, setListToAdjustParent] = useState<TaskList | null>(null);
   const [batchListsToAdjust, setBatchListsToAdjust] = useState<TaskList[] | null>(null);
+  const [batchListsToCopy, setBatchListsToCopy] = useState<TaskList[] | null>(null);
 
   // Item Modals state
   const [quickItemTitle, setQuickItemTitle] = useState("");
@@ -245,6 +248,7 @@ export default function ListsPage() {
   const [itemForDetails, setItemForDetails] = useState<ListItem | null>(null);
   const [itemForAdjustParent, setItemForAdjustParent] = useState<ListItem | null>(null);
   const [batchItemsToAdjust, setBatchItemsToAdjust] = useState<ListItem[] | null>(null);
+  const [batchItemsToCopy, setBatchItemsToCopy] = useState<ListItem[] | null>(null);
   const [itemToDelete, setItemToDelete] = useState<ListItem | null>(null);
 
   // Breadcrumb navigation stack for infinite hierarchy drill-down
@@ -774,6 +778,10 @@ export default function ListsPage() {
                     const sel = lists.filter((l) => selectedListIds.has(l.id));
                     setBatchListsToAdjust(sel);
                   }}
+                  onCopy={() => {
+                    const sel = lists.filter((l) => selectedListIds.has(l.id));
+                    setBatchListsToCopy(sel);
+                  }}
                   onDelete={() => batchDeleteLists(userCode, Array.from(selectedListIds))}
                 />
               )}
@@ -1217,6 +1225,10 @@ export default function ListsPage() {
                     const selItems = currentListItems.filter((i) => selectedItemIds.has(i.id));
                     setBatchItemsToAdjust(selItems);
                   }}
+                  onCopy={() => {
+                    const selItems = currentListItems.filter((i) => selectedItemIds.has(i.id));
+                    setBatchItemsToCopy(selItems);
+                  }}
                   onDelete={() =>
                     batchDeleteItems(userCode, Array.from(selectedItemIds))
                   }
@@ -1341,6 +1353,27 @@ export default function ListsPage() {
             }}
           />
 
+          {/* Copy Selected Lists Into Target List Dialog */}
+          <AdjustParentListDialog
+            open={!!batchListsToCopy}
+            onOpenChange={(open) => {
+              if (!open) setBatchListsToCopy(null);
+            }}
+            selectedLists={batchListsToCopy || []}
+            allLists={lists}
+            mode="copy"
+            onConfirmMove={async (targetListId) => {
+              if (batchListsToCopy && batchListsToCopy.length > 0) {
+                await copyListsIntoList(
+                  userCode,
+                  batchListsToCopy.map((l) => l.id),
+                  targetListId
+                );
+              }
+              setBatchListsToCopy(null);
+            }}
+          />
+
           {/* Add Subtasks To Leaf Item Dialog (promotes leaf item to parent item with icon + subtasks) */}
           <AddSubtasksToLeafDialog
             open={!!leafItemForAddSubtasks}
@@ -1397,6 +1430,33 @@ export default function ListsPage() {
             onConvertToStandalone={async (itemId) => {
               await convertItemToStandaloneList(userCode, itemId);
               setItemForAdjustParent(null);
+            }}
+          />
+
+          {/* Copy Selected Items To Target List / Parent Dialog */}
+          <AdjustItemParentDialog
+            open={!!batchItemsToCopy}
+            onOpenChange={(open) => {
+              if (!open) setBatchItemsToCopy(null);
+            }}
+            item={null}
+            itemsToMove={batchItemsToCopy || undefined}
+            allLists={lists}
+            allItems={items}
+            currentListId={selectedListId || ""}
+            mode="copy"
+            onConfirmMove={async (targetListId, newParentId, copySubtasks) => {
+              if (batchItemsToCopy && batchItemsToCopy.length > 0) {
+                await copyItemsToParent(
+                  userCode,
+                  batchItemsToCopy.map((i) => i.id),
+                  targetListId,
+                  newParentId,
+                  copySubtasks
+                );
+              }
+              setBatchItemsToCopy(null);
+              if (isSelectionMode) clearSelection();
             }}
           />
 

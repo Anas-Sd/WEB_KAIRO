@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, Search, Check, FolderTree } from "lucide-react";
+import { X, Search, Check, FolderTree, Copy } from "lucide-react";
 import { TaskList } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
 
@@ -11,6 +11,7 @@ interface AdjustParentListDialogProps {
   onOpenChange: (open: boolean) => void;
   selectedLists: TaskList[];
   allLists: TaskList[];
+  mode?: "move" | "copy";
   onConfirmMove: (targetListId: string) => Promise<void>;
 }
 
@@ -19,11 +20,20 @@ export function AdjustParentListDialog({
   onOpenChange,
   selectedLists,
   allLists,
+  mode = "move",
   onConfirmMove,
 }: AdjustParentListDialogProps) {
+  const isCopyMode = mode === "copy";
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setSearchQuery("");
+      setSelectedTargetId(null);
+    }
+  }, [open]);
 
   const selectedIds = useMemo(
     () => new Set(selectedLists.map((l) => l.id)),
@@ -61,14 +71,18 @@ export function AdjustParentListDialog({
           <div className="flex items-center justify-between pb-3 border-b border-[#1C1C20]">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#C5C0FF]/15 border border-[#C5C0FF]/30 flex items-center justify-center text-[#C5C0FF]">
-                <FolderTree className="w-4 h-4" />
+                {isCopyMode ? <Copy className="w-4 h-4 text-[#38BDF8]" /> : <FolderTree className="w-4 h-4" />}
               </div>
               <div>
                 <Dialog.Title className="text-base font-bold text-white leading-tight">
-                  Adjust Parent
+                  {isCopyMode ? "Copy to List" : "Adjust Parent"}
                 </Dialog.Title>
                 <p className="text-[11px] text-[#918EA2] mt-0.5 truncate max-w-[260px]">
-                  {isSingle
+                  {isCopyMode
+                    ? isSingle
+                      ? `Copy "${singleList?.name}" into another list`
+                      : `Copy ${selectedLists.length} lists into another list`
+                    : isSingle
                     ? `Move "${singleList?.name}" under another list`
                     : `Move ${selectedLists.length} lists under another list`}
                 </p>
@@ -162,7 +176,13 @@ export function AdjustParentListDialog({
               className="px-4 py-1.5 rounded-xl bg-[#5A45FF] hover:bg-[#5A45FF]/90 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
             >
               {loading
-                ? "Moving..."
+                ? isCopyMode
+                  ? "Copying..."
+                  : "Moving..."
+                : isCopyMode
+                ? isSingle
+                  ? "Copy List"
+                  : `Copy ${selectedLists.length} Lists`
                 : isSingle
                 ? "Move List"
                 : `Move ${selectedLists.length} Lists`}

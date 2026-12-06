@@ -1,13 +1,14 @@
 "use client";
 
 import React from "react";
-import { CheckCircle2, FolderTree, Trash2, X } from "lucide-react";
+import { CheckCircle2, FolderTree, Copy, Trash2, X } from "lucide-react";
 
 interface SelectionActionBarProps {
   selectedCount: number;
   onClear: () => void;
   onComplete?: () => void;
   onAdjustParent?: () => void;
+  onCopy?: () => void;
   onDelete: () => void;
   onExport?: () => void;
 }
@@ -17,13 +18,14 @@ export function SelectionActionBar({
   onClear,
   onComplete,
   onAdjustParent,
+  onCopy,
   onDelete,
   onExport,
 }: SelectionActionBarProps) {
   if (selectedCount === 0) return null;
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center justify-between gap-4 px-4 py-3 bg-[#1C1C20] border border-[#474556]/60 rounded-2xl shadow-2xl min-w-[320px] max-w-md animate-in slide-in-from-bottom-5">
+    <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#1C1C20] border border-[#474556]/60 rounded-2xl shadow-2xl min-w-[320px] max-w-xl animate-in slide-in-from-bottom-5">
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -32,12 +34,12 @@ export function SelectionActionBar({
         >
           <X className="w-4 h-4" />
         </button>
-        <span className="text-xs font-bold text-white">
+        <span className="text-xs font-bold text-white whitespace-nowrap">
           {selectedCount} selected
         </span>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
         {onComplete && (
           <button
             type="button"
@@ -57,6 +59,17 @@ export function SelectionActionBar({
           >
             <FolderTree className="w-3.5 h-3.5 text-[#C5C0FF]" />
             <span>Adjust</span>
+          </button>
+        )}
+
+        {onCopy && (
+          <button
+            type="button"
+            onClick={onCopy}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#161619] hover:bg-[#252529] border border-[#474556]/40 text-[#E3E1EC] text-xs font-medium transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>Copy</span>
           </button>
         )}
 

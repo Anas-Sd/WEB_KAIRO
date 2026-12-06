@@ -5,6 +5,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   X,
   FolderTree,
+  Copy,
   Check,
   Search,
   Home,
@@ -23,6 +24,7 @@ interface AdjustItemParentDialogProps {
   allLists: TaskList[];
   allItems: ListItem[];
   currentListId: string;
+  mode?: "move" | "copy";
   onConfirmMove: (
     targetListId: string,
     newParentId: string | null,
@@ -44,9 +46,11 @@ export function AdjustItemParentDialog({
   allLists,
   allItems,
   currentListId,
+  mode = "move",
   onConfirmMove,
   onConvertToStandalone,
 }: AdjustItemParentDialogProps) {
+  const isCopyMode = mode === "copy";
   const activeItems = useMemo(() => {
     if (itemsToMove && itemsToMove.length > 0) return itemsToMove;
     if (item) return [item];
@@ -183,13 +187,13 @@ export function AdjustItemParentDialog({
     return allLists.filter((l) => l.name.toLowerCase().includes(q) || "top-level".includes(q));
   }, [allLists, searchQuery]);
 
-  // Standalone option matches search
+  // Standalone option matches search (only in move mode)
   const showStandalone = useMemo(() => {
-    if (!isSingle || !onConvertToStandalone) return false;
+    if (isCopyMode || !isSingle || !onConvertToStandalone) return false;
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
     return "make standalone list".includes(q) || "new main list".includes(q);
-  }, [isSingle, onConvertToStandalone, searchQuery]);
+  }, [isCopyMode, isSingle, onConvertToStandalone, searchQuery]);
 
   if (activeItems.length === 0) return null;
 
@@ -220,14 +224,18 @@ export function AdjustItemParentDialog({
           <div className="flex items-center justify-between pb-3 border-b border-[#1C1C20] shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-[#5A45FF]/15 border border-[#5A45FF]/30 flex items-center justify-center text-[#C5C0FF]">
-                <FolderTree className="w-5 h-5" />
+                {isCopyMode ? <Copy className="w-5 h-5 text-[#38BDF8]" /> : <FolderTree className="w-5 h-5" />}
               </div>
               <div>
                 <Dialog.Title className="text-base font-bold text-white leading-tight">
-                  Adjust Parent
+                  {isCopyMode ? "Copy to Parent" : "Adjust Parent"}
                 </Dialog.Title>
                 <p className="text-[11px] text-[#918EA2] mt-0.5 truncate max-w-[300px]">
-                  {isSingle
+                  {isCopyMode
+                    ? isSingle
+                      ? `Copy "${singleItem?.title}"`
+                      : `Copy ${activeItems.length} selected items`
+                    : isSingle
                     ? `Move "${singleItem?.title}"`
                     : `Move ${activeItems.length} selected items`}
                 </p>
@@ -463,7 +471,7 @@ export function AdjustItemParentDialog({
               )}
           </div>
 
-          {/* Move Subtasks Checkbox */}
+          {/* Move/Copy Subtasks Checkbox */}
           {hasDirectSubtasks && (
             <label className="flex items-center gap-2 cursor-pointer pt-3 border-t border-[#1C1C20] shrink-0">
               <input
@@ -473,7 +481,7 @@ export function AdjustItemParentDialog({
                 className="w-4 h-4 rounded text-[#5A45FF] bg-[#161619] border-[#474556] focus:ring-0"
               />
               <span className="text-xs text-[#E3E1EC]">
-                Move all subtasks attached to{" "}
+                {isCopyMode ? "Copy" : "Move"} all subtasks attached to{" "}
                 {isSingle ? "this item" : "selected items"}
               </span>
             </label>
@@ -494,7 +502,13 @@ export function AdjustItemParentDialog({
               onClick={handleSave}
               className="px-4 py-1.5 rounded-xl bg-[#5A45FF] hover:bg-[#5A45FF]/90 text-white text-xs font-semibold disabled:opacity-50 transition-all shadow-md shadow-[#5A45FF]/20"
             >
-              {submitting ? "Moving..." : "Apply Move"}
+              {submitting
+                ? isCopyMode
+                  ? "Copying..."
+                  : "Moving..."
+                : isCopyMode
+                ? "Apply Copy"
+                : "Apply Move"}
             </button>
           </div>
         </Dialog.Content>
