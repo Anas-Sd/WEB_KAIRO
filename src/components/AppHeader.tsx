@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { format } from "date-fns";
-import { Settings, MoreVertical } from "lucide-react";
+import { Settings, MoreVertical, Calendar } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useUiStore } from "@/store/useUiStore";
@@ -26,6 +26,7 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { user } = useAuthStore();
   const storeOpenSettings = useUiStore((s) => s.openSettings);
+  const openCalendar = useUiStore((s) => s.openCalendar);
   const handleOpenSettings = onOpenSettings ?? storeOpenSettings;
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -81,8 +82,17 @@ export function AppHeader({
           <span className="text-xs text-[#918EA2]">{todayStr}</span>
         </div>
 
-        {/* Right: Settings (mobile only), and optional Header 3-dots */}
+        {/* Right: Calendar & Settings (mobile), and optional Header 3-dots */}
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={openCalendar}
+            className="lg:hidden p-2 rounded-xl text-[#918EA2] hover:text-[#E3E1EC] hover:bg-[#161619] transition-colors"
+            title="Calendar"
+          >
+            <Calendar className="w-5 h-5" />
+          </button>
+
           {/* Mobile Settings Gear */}
           <button
             type="button"

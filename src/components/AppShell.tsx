@@ -7,8 +7,10 @@ import { useTaskStore } from "@/store/useTaskStore";
 import { useListStore } from "@/store/useListStore";
 import { useHabitStore } from "@/store/useHabitStore";
 import { useUiStore } from "@/store/useUiStore";
+import { useManageStore } from "@/store/useManageStore";
 import { Sidebar, BottomNav } from "@/components/Navigation";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { CalendarModal } from "@/components/CalendarModal";
 import { UndoSnackbar } from "@/components/UndoSnackbar";
 
 interface AppShellProps {
@@ -18,12 +20,14 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const router = useRouter();
   const { user, isInitialized, initSession } = useAuthStore();
-  const { settingsOpen, setSettingsOpen, openSettings } = useUiStore();
+  const { settingsOpen, setSettingsOpen, openSettings, calendarOpen, setCalendarOpen, openCalendar } =
+    useUiStore();
 
   const { fetchTasks, subscribeRealtime: subTasks } = useTaskStore();
   const { fetchLists, fetchItems, fetchListPins, subscribeRealtime: subLists } = useListStore();
   const { fetchHabits, fetchLogs, subscribeRealtime: subHabits, autoMarkMissedPastDays } =
     useHabitStore();
+  const { initManageState } = useManageStore();
 
   useEffect(() => {
     if (!isInitialized) {
@@ -49,6 +53,7 @@ export function AppShell({ children }: AppShellProps) {
     fetchLogs(user.code).then(() => {
       autoMarkMissedPastDays(user.code);
     });
+    initManageState(user.code);
 
     const unsubTasks = subTasks(user.code);
     const unsubLists = subLists(user.code);
@@ -100,6 +105,7 @@ export function AppShell({ children }: AppShellProps) {
     fetchHabits,
     fetchLogs,
     autoMarkMissedPastDays,
+    initManageState,
     subTasks,
     subLists,
     subHabits,
@@ -116,7 +122,7 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="min-h-screen bg-[#09090B] flex flex-col lg:flex-row text-[#E3E1EC]">
       {/* Desktop Sidebar */}
-      <Sidebar onOpenSettings={openSettings} />
+      <Sidebar onOpenSettings={openSettings} onOpenCalendar={openCalendar} />
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-8">
@@ -128,6 +134,7 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Shared Modals & Snackbars */}
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <CalendarModal open={calendarOpen} onOpenChange={setCalendarOpen} />
       <UndoSnackbar />
     </div>
   );

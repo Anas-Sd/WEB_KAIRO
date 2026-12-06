@@ -3,7 +3,7 @@
 import React, { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CheckCircle2, ListTodo, Flame, TrendingUp, Settings } from "lucide-react";
+import { CheckCircle2, ListTodo, Flame, LayoutGrid, TrendingUp, Settings, Calendar } from "lucide-react";
 import { useTaskStore } from "@/store/useTaskStore";
 import { useListStore } from "@/store/useListStore";
 import { useHabitStore } from "@/store/useHabitStore";
@@ -18,6 +18,7 @@ const NAV_ITEMS: NavItem[] = [
   { name: "Tasks", href: "/tasks", icon: CheckCircle2 },
   { name: "Lists", href: "/lists", icon: ListTodo },
   { name: "Habits", href: "/habits", icon: Flame },
+  { name: "Manage", href: "/manage", icon: LayoutGrid },
   { name: "Analytics", href: "/analytics", icon: TrendingUp },
 ];
 
@@ -49,9 +50,10 @@ function resetTargetTabState(href: string) {
 
 interface NavigationProps {
   onOpenSettings: () => void;
+  onOpenCalendar?: () => void;
 }
 
-export function Sidebar({ onOpenSettings }: NavigationProps) {
+export function Sidebar({ onOpenSettings, onOpenCalendar }: NavigationProps) {
   const pathname = usePathname();
   const router = useRouter();
 
@@ -116,8 +118,18 @@ export function Sidebar({ onOpenSettings }: NavigationProps) {
         })}
       </nav>
 
-      {/* Settings at bottom */}
-      <div className="pt-4 border-t border-[#1C1C20]">
+      {/* Calendar & Settings at bottom */}
+      <div className="pt-4 border-t border-[#1C1C20] space-y-1">
+        {onOpenCalendar && (
+          <button
+            type="button"
+            onClick={onOpenCalendar}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-[#918EA2] hover:text-[#E3E1EC] hover:bg-[#161619] transition-colors"
+          >
+            <Calendar className="w-5 h-5" />
+            <span>Calendar</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}
