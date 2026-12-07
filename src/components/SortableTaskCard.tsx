@@ -11,7 +11,7 @@ interface SortableTaskCardProps {
   nowMillis?: number;
   isOverdue?: boolean;
   hasSubtasks: boolean;
-  subtaskProgress?: { done: number; total: number };
+  subtaskProgress?: { done: number; total: number; directTotal?: number };
   parentTitle?: string | null;
   isSelectionMode?: boolean;
   isSelected?: boolean;

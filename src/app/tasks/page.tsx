@@ -247,15 +247,39 @@ export default function TasksPage() {
     };
   }, [filteredTasks, sortComparator, sort]);
 
-  // Subtask progress map
+  // Subtask progress map (directTotal for left drag column, recursive done/total for ratio capsule)
   const subtaskProgressMap = useMemo(() => {
-    const map = new Map<string, { done: number; total: number }>();
-    for (const parent of tasks) {
-      const children = tasks.filter((t) => t.parentId === parent.id);
-      if (children.length > 0) {
-        const done = children.filter((c) => c.isCompleted).length;
-        map.set(parent.id, { done, total: children.length });
+    const childrenByParent = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (t.parentId) {
+        const arr = childrenByParent.get(t.parentId) || [];
+        arr.push(t);
+        childrenByParent.set(t.parentId, arr);
       }
+    }
+    const map = new Map<string, { done: number; total: number; directTotal: number }>();
+    for (const parent of tasks) {
+      const direct = childrenByParent.get(parent.id);
+      if (!direct || direct.length === 0) continue;
+
+      let done = 0;
+      let total = 0;
+      const visited = new Set<string>([parent.id]);
+      const queue = [...direct];
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        if (visited.has(curr.id)) continue;
+        visited.add(curr.id);
+        total += 1;
+        if (curr.isCompleted) done += 1;
+        const subChildren = childrenByParent.get(curr.id);
+        if (subChildren) {
+          for (const sc of subChildren) {
+            if (!visited.has(sc.id)) queue.push(sc);
+          }
+        }
+      }
+      map.set(parent.id, { done, total, directTotal: direct.length });
     }
     return map;
   }, [tasks]);

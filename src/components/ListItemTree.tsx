@@ -26,7 +26,7 @@ import { processImageFiles } from "@/lib/imageUtils";
 
 export interface ListItemRowProps {
   item: ListItem;
-  subtaskStats?: { total: number; completed: number };
+  subtaskStats?: { total: number; completed: number; directTotal?: number };
   breadcrumbPath?: string[] | null;
   onNavigateToLocation?: () => void;
   isSelectionMode?: boolean;
@@ -116,6 +116,7 @@ export function ListItemRow({
         item={item}
         totalSubtasks={subtaskStats?.total || 0}
         completedSubtasks={subtaskStats?.completed || 0}
+        directSubtasks={subtaskStats?.directTotal ?? subtaskStats?.total ?? 0}
         breadcrumbPath={breadcrumbPath}
         onNavigateToLocation={onNavigateToLocation}
         isSelectionMode={isSelectionMode}

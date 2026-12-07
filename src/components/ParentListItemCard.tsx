@@ -12,6 +12,7 @@ import {
   Trash2,
   GripVertical,
   Image as ImageIcon,
+  CornerDownRight,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
@@ -25,6 +26,7 @@ export interface ParentListItemCardProps {
   item: ListItem;
   totalSubtasks: number;
   completedSubtasks: number;
+  directSubtasks?: number;
   breadcrumbPath?: string[] | null;
   onNavigateToLocation?: () => void;
   isSelectionMode?: boolean;
@@ -44,6 +46,7 @@ export function ParentListItemCard({
   item,
   totalSubtasks,
   completedSubtasks,
+  directSubtasks,
   breadcrumbPath,
   onNavigateToLocation,
   isSelectionMode = false,
@@ -132,16 +135,27 @@ export function ParentListItemCard({
               {isSelected && <Check className="w-3.5 h-3.5" />}
             </div>
           ) : (
-            <button
-              type="button"
-              {...dragHandleProps}
-              onClick={(e) => e.stopPropagation()}
-              style={{ touchAction: "none" }}
-              className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 opacity-50 hover:opacity-100 transition-opacity shrink-0"
-              title="Drag to reorder"
-            >
-              <GripVertical className="w-4 h-4" />
-            </button>
+            <div className="flex flex-col items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                {...dragHandleProps}
+                onClick={(e) => e.stopPropagation()}
+                style={{ touchAction: "none" }}
+                className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 opacity-50 hover:opacity-100 transition-opacity"
+                title="Drag to reorder"
+              >
+                <GripVertical className="w-4 h-4" />
+              </button>
+              {(directSubtasks ?? totalSubtasks) > 0 && (
+                <div
+                  className="flex items-center gap-0.5 text-[10px] font-bold text-[#C5C0FF] leading-none select-none"
+                  title={`${directSubtasks ?? totalSubtasks} direct subtask${(directSubtasks ?? totalSubtasks) === 1 ? "" : "s"}`}
+                >
+                  <CornerDownRight className="w-2.5 h-2.5 shrink-0" />
+                  <span>{directSubtasks ?? totalSubtasks}</span>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Squircle Checkbox */}

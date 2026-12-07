@@ -31,7 +31,7 @@ interface TaskCardProps {
   nowMillis?: number;
   isOverdue?: boolean;
   hasSubtasks: boolean;
-  subtaskProgress?: { done: number; total: number };
+  subtaskProgress?: { done: number; total: number; directTotal?: number };
   parentTitle?: string | null;
   isSelectionMode?: boolean;
   isSelected?: boolean;
@@ -130,15 +130,26 @@ export function TaskCard({
           {isSelected && <Check className="w-3.5 h-3.5" />}
         </div>
       ) : (
-        <button
-          type="button"
-          {...dragHandleProps}
-          onClick={(e) => e.stopPropagation()}
-          className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 -ml-1 mt-0.5 opacity-60 hover:opacity-100 transition-opacity"
-          title="Drag to reorder"
-        >
-          <GripVertical className="w-4 h-4" />
-        </button>
+        <div className="flex flex-col items-center gap-0.5 shrink-0 -ml-1 mt-0.5">
+          <button
+            type="button"
+            {...dragHandleProps}
+            onClick={(e) => e.stopPropagation()}
+            className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 opacity-60 hover:opacity-100 transition-opacity"
+            title="Drag to reorder"
+          >
+            <GripVertical className="w-4 h-4" />
+          </button>
+          {hasSubtasks && (subtaskProgress?.directTotal ?? subtaskProgress?.total ?? 0) > 0 && (
+            <div
+              className="flex items-center gap-0.5 text-[10px] font-bold text-[#C5C0FF] leading-none select-none"
+              title={`${subtaskProgress?.directTotal ?? subtaskProgress?.total} direct subtask${(subtaskProgress?.directTotal ?? subtaskProgress?.total) === 1 ? "" : "s"}`}
+            >
+              <CornerDownRight className="w-2.5 h-2.5 shrink-0" />
+              <span>{subtaskProgress?.directTotal ?? subtaskProgress?.total}</span>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Squircle Checkbox */}

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { MoreVertical, Edit2, Trash2, Info, GripVertical, Check, FolderTree, Lock, Unlock } from "lucide-react";
+import { MoreVertical, Edit2, Trash2, Info, GripVertical, Check, FolderTree, Lock, Unlock, CornerDownRight } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { TaskList } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
@@ -11,6 +11,7 @@ interface ListCardProps {
   list: TaskList;
   totalItems: number;
   completedItems: number;
+  directSubtasks?: number;
   isLocked?: boolean;
   onClick: () => void;
   onEdit: () => void;
@@ -28,6 +29,7 @@ export function ListCard({
   list,
   totalItems,
   completedItems,
+  directSubtasks = 0,
   isLocked = false,
   onClick,
   onEdit,
@@ -72,16 +74,27 @@ export function ListCard({
               {isSelected && <Check className="w-3.5 h-3.5" />}
             </div>
           ) : (
-            <button
-              type="button"
-              {...dragHandleProps}
-              onClick={(e) => e.stopPropagation()}
-              style={{ touchAction: "none" }}
-              className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 opacity-60 hover:opacity-100 transition-opacity shrink-0"
-              title="Drag to reorder"
-            >
-              <GripVertical className="w-4 h-4" />
-            </button>
+            <div className="flex flex-col items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                {...dragHandleProps}
+                onClick={(e) => e.stopPropagation()}
+                style={{ touchAction: "none" }}
+                className="cursor-grab active:cursor-grabbing text-[#918EA2] hover:text-white p-0.5 opacity-60 hover:opacity-100 transition-opacity"
+                title="Drag to reorder"
+              >
+                <GripVertical className="w-4 h-4" />
+              </button>
+              {directSubtasks > 0 && (
+                <div
+                  className="flex items-center gap-0.5 text-[10px] font-bold text-[#C5C0FF] leading-none select-none"
+                  title={`${directSubtasks} direct item${directSubtasks === 1 ? "" : "s"}`}
+                >
+                  <CornerDownRight className="w-2.5 h-2.5 shrink-0" />
+                  <span>{directSubtasks}</span>
+                </div>
+              )}
+            </div>
           )}
 
           {/* Icon badge */}

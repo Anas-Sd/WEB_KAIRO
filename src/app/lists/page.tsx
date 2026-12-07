@@ -281,17 +281,18 @@ export default function ListsPage() {
     [lists, selectedListId]
   );
 
-  // List stats: total & completed (O(L + I) single pass)
+  // List stats: total & completed (recursive across all items) + directTotal (top-level items only)
   const listStatsMap = useMemo(() => {
-    const map = new Map<string, { total: number; completed: number }>();
+    const map = new Map<string, { total: number; completed: number; directTotal: number }>();
     for (const l of lists) {
-      map.set(l.id, { total: 0, completed: 0 });
+      map.set(l.id, { total: 0, completed: 0, directTotal: 0 });
     }
     for (const item of items) {
       const entry = map.get(item.listId);
       if (entry) {
         entry.total += 1;
         if (item.isCompleted) entry.completed += 1;
+        if (!item.parentId) entry.directTotal += 1;
       }
     }
     return map;
@@ -412,16 +413,39 @@ export default function ListsPage() {
     }
   }, [selectedListId, currentListItems, itemBreadcrumbs]);
 
-  // Subtask statistics map per parent
+  // Subtask statistics map per parent: directTotal (immediate children) + recursive total/completed
   const subtaskStatsMap = useMemo(() => {
-    const map = new Map<string, { total: number; completed: number }>();
+    const childrenByParent = new Map<string, ListItem[]>();
     for (const it of currentListItems) {
       if (it.parentId) {
-        const curr = map.get(it.parentId) || { total: 0, completed: 0 };
-        curr.total += 1;
-        if (it.isCompleted) curr.completed += 1;
-        map.set(it.parentId, curr);
+        const arr = childrenByParent.get(it.parentId) || [];
+        arr.push(it);
+        childrenByParent.set(it.parentId, arr);
       }
+    }
+    const map = new Map<string, { total: number; completed: number; directTotal: number }>();
+    for (const parent of currentListItems) {
+      const direct = childrenByParent.get(parent.id);
+      if (!direct || direct.length === 0) continue;
+
+      let total = 0;
+      let completed = 0;
+      const visited = new Set<string>([parent.id]);
+      const queue = [...direct];
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        if (visited.has(curr.id)) continue;
+        visited.add(curr.id);
+        total += 1;
+        if (curr.isCompleted) completed += 1;
+        const subChildren = childrenByParent.get(curr.id);
+        if (subChildren) {
+          for (const sc of subChildren) {
+            if (!visited.has(sc.id)) queue.push(sc);
+          }
+        }
+      }
+      map.set(parent.id, { total, completed, directTotal: direct.length });
     }
     return map;
   }, [currentListItems]);
@@ -612,7 +636,7 @@ export default function ListsPage() {
                           </div>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             {filteredLists.map((list) => {
-                              const stats = listStatsMap.get(list.id) || { total: 0, completed: 0 };
+                              const stats = listStatsMap.get(list.id) || { total: 0, completed: 0, directTotal: 0 };
                               const locked = isListLocked(list.id);
                               return (
                                 <ListCard
@@ -620,6 +644,7 @@ export default function ListsPage() {
                                   list={list}
                                   totalItems={stats.total}
                                   completedItems={stats.completed}
+                                  directSubtasks={stats.directTotal}
                                   isLocked={locked}
                                   onClick={() => {
                                     if (locked) {
@@ -713,7 +738,7 @@ export default function ListsPage() {
                         >
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-24">
                             {lists.map((list) => {
-                              const stats = listStatsMap.get(list.id) || { total: 0, completed: 0 };
+                              const stats = listStatsMap.get(list.id) || { total: 0, completed: 0, directTotal: 0 };
                               const locked = isListLocked(list.id);
                               return (
                                 <SortableListCard
@@ -721,6 +746,7 @@ export default function ListsPage() {
                                   list={list}
                                   totalItems={stats.total}
                                   completedItems={stats.completed}
+                                  directSubtasks={stats.directTotal}
                                   isLocked={locked}
                                   onClick={() => {
                                     if (locked) {
