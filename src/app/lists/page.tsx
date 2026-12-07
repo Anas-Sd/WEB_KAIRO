@@ -89,11 +89,17 @@ function SearchItemRow({
   bPath,
   onNavigate,
   onToggle,
+  isSelectionMode = false,
+  isSelected = false,
+  onToggleSelect,
 }: {
   item: ListItem;
   bPath: string[];
   onNavigate: () => void;
   onToggle: () => void;
+  isSelectionMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const [localCompleted, setLocalCompleted] = useState(item.isCompleted);
   const [isAnimating, setIsAnimating] = useState(false);
@@ -104,6 +110,10 @@ function SearchItemRow({
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isSelectionMode && onToggleSelect) {
+      onToggleSelect();
+      return;
+    }
     const next = !localCompleted;
     setLocalCompleted(next);
     setIsAnimating(true);
@@ -115,30 +125,54 @@ function SearchItemRow({
 
   return (
     <div
-      onClick={onNavigate}
-      className="group flex items-start gap-3 p-3 bg-[#111114] hover:bg-[#161619] border border-[#1C1C20] hover:border-[#474556]/50 rounded-2xl cursor-pointer transition-all"
+      onClick={() => {
+        if (isSelectionMode && onToggleSelect) {
+          onToggleSelect();
+        } else {
+          onNavigate();
+        }
+      }}
+      className={`group flex items-start gap-3 p-3 bg-[#111114] hover:bg-[#161619] border rounded-2xl cursor-pointer transition-all ${
+        isSelectionMode && isSelected
+          ? "border-[#5A45FF]/60 ring-1 ring-[#5A45FF]/40 bg-[#16161C]"
+          : "border-[#1C1C20] hover:border-[#474556]/50"
+      }`}
     >
-      <motion.button
-        type="button"
-        onClick={handleToggle}
-        animate={isAnimating ? { scale: [1, 1.35, 0.9, 1] } : { scale: 1 }}
-        transition={{ duration: 0.3, ease: "easeOut" }}
-        className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
-          localCompleted
-            ? "bg-[#5A45FF] border-[#5A45FF] text-white shadow-sm shadow-[#5A45FF]/30"
-            : "border-[#474556] hover:border-[#C5C0FF] bg-transparent"
-        }`}
-      >
-        {localCompleted && (
-          <motion.div
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: "spring", stiffness: 500, damping: 25 }}
-          >
-            <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />
-          </motion.div>
-        )}
-      </motion.button>
+      {isSelectionMode ? (
+        <button
+          type="button"
+          onClick={handleToggle}
+          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+            isSelected
+              ? "bg-[#5A45FF] border-[#5A45FF] text-white"
+              : "border-[#474556] hover:border-[#C5C0FF]"
+          }`}
+        >
+          {isSelected && <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />}
+        </button>
+      ) : (
+        <motion.button
+          type="button"
+          onClick={handleToggle}
+          animate={isAnimating ? { scale: [1, 1.35, 0.9, 1] } : { scale: 1 }}
+          transition={{ duration: 0.3, ease: "easeOut" }}
+          className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+            localCompleted
+              ? "bg-[#5A45FF] border-[#5A45FF] text-white shadow-sm shadow-[#5A45FF]/30"
+              : "border-[#474556] hover:border-[#C5C0FF] bg-transparent"
+          }`}
+        >
+          {localCompleted && (
+            <motion.div
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ type: "spring", stiffness: 500, damping: 25 }}
+            >
+              <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />
+            </motion.div>
+          )}
+        </motion.button>
+      )}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <span
@@ -184,8 +218,11 @@ export default function ListsPage() {
     exitSelectionMode,
     selectedListIds,
     toggleSelectList,
+    selectAllLists,
     selectedItemIds,
     toggleSelectItem,
+    selectAllItems,
+    pruneSelection,
     clearSelection,
     completedSectionExpanded,
     toggleCompletedSection,
@@ -372,21 +409,23 @@ export default function ListsPage() {
     [lists, items, selectedListId, isListLocked, setSearchQuery, setItemSearchQuery, setSelectedListId, setPinTargetList, setPinDialogMode, setPinDialogOpen]
   );
 
-  // Filtered lists and global items for overview
+  // Filtered lists and global items for overview (never expose items inside locked lists)
   const { filteredLists, matchingGlobalItems } = useMemo(() => {
     if (!searchQuery.trim()) {
       return { filteredLists: lists, matchingGlobalItems: [] };
     }
     const q = searchQuery.toLowerCase().trim();
     const matchingItems = items.filter(
-      (i) => i.title.toLowerCase().includes(q) || (i.notes && i.notes.toLowerCase().includes(q))
+      (i) =>
+        !isListLocked(i.listId) &&
+        (i.title.toLowerCase().includes(q) || (i.notes && i.notes.toLowerCase().includes(q)))
     );
     const matchedLists = lists.filter((l) => l.name.toLowerCase().includes(q));
     return {
       filteredLists: matchedLists,
       matchingGlobalItems: matchingItems,
     };
-  }, [lists, items, searchQuery]);
+  }, [lists, items, searchQuery, isListLocked]);
 
   // Items for currently selected list
   const currentListItems = useMemo(() => {
@@ -476,6 +515,39 @@ export default function ListsPage() {
       ),
     };
   }, [currentListItems, itemSearchQuery, currentParent]);
+
+  // Keep selection strictly consistent with currently visible search/scope results
+  const visibleOverviewListIds = useMemo(
+    () => (selectedListId ? [] : (searchQuery.trim() ? filteredLists : lists).map((l) => l.id)),
+    [selectedListId, searchQuery, filteredLists, lists]
+  );
+  const visibleOverviewItemIds = useMemo(
+    () => (selectedListId || !searchQuery.trim() ? [] : matchingGlobalItems.map((i) => i.id)),
+    [selectedListId, searchQuery, matchingGlobalItems]
+  );
+  const visibleDetailItemIds = useMemo(
+    () =>
+      !selectedListId || (currentList && isListLocked(currentList.id))
+        ? []
+        : [...scopedActiveItems, ...scopedCompletedItems].map((i) => i.id),
+    [selectedListId, currentList, isListLocked, scopedActiveItems, scopedCompletedItems]
+  );
+
+  useEffect(() => {
+    if (!isSelectionMode) return;
+    if (!selectedListId) {
+      pruneSelection(new Set(visibleOverviewListIds), new Set(visibleOverviewItemIds));
+    } else {
+      pruneSelection(new Set<string>(), new Set(visibleDetailItemIds));
+    }
+  }, [
+    isSelectionMode,
+    selectedListId,
+    visibleOverviewListIds,
+    visibleOverviewItemIds,
+    visibleDetailItemIds,
+    pruneSelection,
+  ]);
 
   const handleQuickAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -592,8 +664,42 @@ export default function ListsPage() {
                         className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg cursor-pointer outline-none transition-colors text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF]"
                       >
                         <CheckSquare className="w-4 h-4 text-[#C5C0FF]" />
-                        <span>{isSelectionMode ? "Exit Selection" : "Select Lists"}</span>
+                        <span>
+                          {isSelectionMode
+                            ? "Exit Selection"
+                            : searchQuery.trim()
+                            ? matchingGlobalItems.length > 0 && filteredLists.length === 0
+                              ? "Select Items"
+                              : "Select Results"
+                            : "Select Lists"}
+                        </span>
                       </DropdownMenu.Item>
+                      {isSelectionMode && visibleOverviewItemIds.length > 0 && (
+                        <DropdownMenu.Item
+                          onClick={() => selectAllItems(visibleOverviewItemIds)}
+                          className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg cursor-pointer outline-none transition-colors text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF]"
+                        >
+                          <Check className="w-4 h-4 text-[#C5C0FF]" />
+                          <span>
+                            {visibleOverviewItemIds.every((id) => selectedItemIds.has(id))
+                              ? "Deselect All Items"
+                              : `Select All Items (${visibleOverviewItemIds.length})`}
+                          </span>
+                        </DropdownMenu.Item>
+                      )}
+                      {isSelectionMode && visibleOverviewListIds.length > 0 && (
+                        <DropdownMenu.Item
+                          onClick={() => selectAllLists(visibleOverviewListIds)}
+                          className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg cursor-pointer outline-none transition-colors text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF]"
+                        >
+                          <Check className="w-4 h-4 text-[#C5C0FF]" />
+                          <span>
+                            {visibleOverviewListIds.every((id) => selectedListIds.has(id))
+                              ? "Deselect All Lists"
+                              : `Select All Lists (${visibleOverviewListIds.length})`}
+                          </span>
+                        </DropdownMenu.Item>
+                      )}
                       <DropdownMenu.Item
                         onClick={() => {
                           fetchLists(userCode, true);
@@ -608,6 +714,52 @@ export default function ListsPage() {
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
               </div>
+
+              {isSelectionMode && (
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4 px-3 py-2 rounded-xl bg-[#16161F] border border-[#5A45FF]/35 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[#C5C0FF]">
+                      {selectedListIds.size + selectedItemIds.size} selected
+                    </span>
+                    {searchQuery.trim() && (
+                      <span className="text-[11px] text-[#918EA2]">
+                        (scoped to search results)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {visibleOverviewListIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => selectAllLists(visibleOverviewListIds)}
+                        className="px-2.5 py-1 rounded-lg bg-[#5A45FF]/15 hover:bg-[#5A45FF]/25 text-[#C5C0FF] font-semibold transition-colors"
+                      >
+                        {visibleOverviewListIds.every((id) => selectedListIds.has(id))
+                          ? "Deselect Lists"
+                          : `Select All Lists (${visibleOverviewListIds.length})`}
+                      </button>
+                    )}
+                    {visibleOverviewItemIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => selectAllItems(visibleOverviewItemIds)}
+                        className="px-2.5 py-1 rounded-lg bg-[#5A45FF]/15 hover:bg-[#5A45FF]/25 text-[#C5C0FF] font-semibold transition-colors"
+                      >
+                        {visibleOverviewItemIds.every((id) => selectedItemIds.has(id))
+                          ? "Deselect Items"
+                          : `Select All Items (${visibleOverviewItemIds.length})`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={exitSelectionMode}
+                      className="px-2.5 py-1 rounded-lg bg-[#1C1C20] hover:bg-[#252529] text-[#918EA2] hover:text-white font-medium transition-colors"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div>
                 {searchQuery.trim() ? (
@@ -698,6 +850,9 @@ export default function ListsPage() {
                                 bPath={getItemBreadcrumbPath(item)}
                                 onNavigate={() => navigateToItem(item)}
                                 onToggle={() => toggleItemCompletion(userCode, item.id)}
+                                isSelectionMode={isSelectionMode}
+                                isSelected={selectedItemIds.has(item.id)}
+                                onToggleSelect={() => toggleSelectItem(item.id)}
                               />
                             ))}
                           </div>
@@ -795,21 +950,72 @@ export default function ListsPage() {
                 onClick={() => setCreateListOpen(true)}
               />
 
-              {/* Selection Bar for Lists */}
-              {isSelectionMode && selectedListIds.size > 0 && (
-                <SelectionActionBar
-                  selectedCount={selectedListIds.size}
-                  onClear={clearSelection}
-                  onAdjustParent={() => {
-                    const sel = lists.filter((l) => selectedListIds.has(l.id));
-                    setBatchListsToAdjust(sel);
-                  }}
-                  onCopy={() => {
-                    const sel = lists.filter((l) => selectedListIds.has(l.id));
-                    setBatchListsToCopy(sel);
-                  }}
-                  onDelete={() => batchDeleteLists(userCode, Array.from(selectedListIds))}
-                />
+              {/* Selection Bar for Lists and/or Searched Items */}
+              {isSelectionMode && (selectedListIds.size > 0 || selectedItemIds.size > 0) && (
+                selectedItemIds.size > 0 && selectedListIds.size === 0 ? (
+                  <SelectionActionBar
+                    selectedCount={selectedItemIds.size}
+                    onClear={clearSelection}
+                    onComplete={() =>
+                      batchCompleteItems(userCode, Array.from(selectedItemIds))
+                    }
+                    onAdjustParent={() => {
+                      const selItems = items.filter((i) => selectedItemIds.has(i.id));
+                      setBatchItemsToAdjust(selItems);
+                    }}
+                    onCopy={() => {
+                      const selItems = items.filter((i) => selectedItemIds.has(i.id));
+                      setBatchItemsToCopy(selItems);
+                    }}
+                    onDelete={() =>
+                      batchDeleteItems(userCode, Array.from(selectedItemIds))
+                    }
+                  />
+                ) : selectedListIds.size > 0 && selectedItemIds.size === 0 ? (
+                  <SelectionActionBar
+                    selectedCount={selectedListIds.size}
+                    onClear={clearSelection}
+                    onAdjustParent={() => {
+                      const sel = lists.filter((l) => selectedListIds.has(l.id));
+                      setBatchListsToAdjust(sel);
+                    }}
+                    onCopy={() => {
+                      const sel = lists.filter((l) => selectedListIds.has(l.id));
+                      setBatchListsToCopy(sel);
+                    }}
+                    onDelete={() => {
+                      const unlockedIds = Array.from(selectedListIds).filter(
+                        (id) => !isListLocked(id) && !lockedListPins[id]
+                      );
+                      if (unlockedIds.length > 0) {
+                        batchDeleteLists(userCode, unlockedIds);
+                      } else {
+                        clearSelection();
+                      }
+                    }}
+                  />
+                ) : (
+                  <SelectionActionBar
+                    selectedCount={selectedListIds.size + selectedItemIds.size}
+                    onClear={clearSelection}
+                    onComplete={async () => {
+                      if (selectedItemIds.size > 0) {
+                        await batchCompleteItems(userCode, Array.from(selectedItemIds));
+                      }
+                    }}
+                    onDelete={async () => {
+                      if (selectedItemIds.size > 0) {
+                        await batchDeleteItems(userCode, Array.from(selectedItemIds));
+                      }
+                      const unlockedIds = Array.from(selectedListIds).filter(
+                        (id) => !isListLocked(id) && !lockedListPins[id]
+                      );
+                      if (unlockedIds.length > 0) {
+                        await batchDeleteLists(userCode, unlockedIds);
+                      }
+                    }}
+                  />
+                )
               )}
             </>
           ) : (
@@ -995,16 +1201,31 @@ export default function ListsPage() {
                               <span>Lock List</span>
                             </DropdownMenu.Item>
                           )}
-                          <DropdownMenu.Item
-                            onClick={() => {
-                              if (isSelectionMode) exitSelectionMode();
-                              else enterSelectionMode();
-                            }}
-                            className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
-                          >
-                            <CheckSquare className="w-3.5 h-3.5 text-[#C5C0FF]" />
-                            <span>{isSelectionMode ? "Exit Selection" : "Select Items"}</span>
-                          </DropdownMenu.Item>
+                          {(!currentList || !isListLocked(currentList.id)) && (
+                            <DropdownMenu.Item
+                              onClick={() => {
+                                if (isSelectionMode) exitSelectionMode();
+                                else enterSelectionMode();
+                              }}
+                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                            >
+                              <CheckSquare className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                              <span>{isSelectionMode ? "Exit Selection" : "Select Items"}</span>
+                            </DropdownMenu.Item>
+                          )}
+                          {isSelectionMode && visibleDetailItemIds.length > 0 && (
+                            <DropdownMenu.Item
+                              onClick={() => selectAllItems(visibleDetailItemIds)}
+                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                            >
+                              <Check className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                              <span>
+                                {visibleDetailItemIds.every((id) => selectedItemIds.has(id))
+                                  ? "Deselect All"
+                                  : `Select All (${visibleDetailItemIds.length})`}
+                              </span>
+                            </DropdownMenu.Item>
+                          )}
                           <DropdownMenu.Item
                             onClick={() => fetchItems(userCode, true)}
                             className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
@@ -1016,6 +1237,41 @@ export default function ListsPage() {
                       </DropdownMenu.Portal>
                     </DropdownMenu.Root>
                   </div>
+
+                  {isSelectionMode && (!currentList || !isListLocked(currentList.id)) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 px-3 py-1.5 rounded-xl bg-[#16161F] border border-[#5A45FF]/35 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[#C5C0FF]">
+                          {selectedItemIds.size} selected
+                        </span>
+                        {itemSearchQuery.trim() && (
+                          <span className="text-[11px] text-[#918EA2]">
+                            (in search results)
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {visibleDetailItemIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => selectAllItems(visibleDetailItemIds)}
+                            className="px-2.5 py-1 rounded-lg bg-[#5A45FF]/15 hover:bg-[#5A45FF]/25 text-[#C5C0FF] font-semibold transition-colors"
+                          >
+                            {visibleDetailItemIds.every((id) => selectedItemIds.has(id))
+                              ? "Deselect All"
+                              : `Select All (${visibleDetailItemIds.length})`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={exitSelectionMode}
+                          className="px-2.5 py-1 rounded-lg bg-[#1C1C20] hover:bg-[#252529] text-[#918EA2] hover:text-white font-medium transition-colors"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {!currentList || !isListLocked(currentList.id) ? (
@@ -1248,11 +1504,11 @@ export default function ListsPage() {
                     batchCompleteItems(userCode, Array.from(selectedItemIds))
                   }
                   onAdjustParent={() => {
-                    const selItems = currentListItems.filter((i) => selectedItemIds.has(i.id));
+                    const selItems = items.filter((i) => selectedItemIds.has(i.id));
                     setBatchItemsToAdjust(selItems);
                   }}
                   onCopy={() => {
-                    const selItems = currentListItems.filter((i) => selectedItemIds.has(i.id));
+                    const selItems = items.filter((i) => selectedItemIds.has(i.id));
                     setBatchItemsToCopy(selItems);
                   }}
                   onDelete={() =>
@@ -1432,7 +1688,12 @@ export default function ListsPage() {
             itemsToMove={batchItemsToAdjust || undefined}
             allLists={lists}
             allItems={items}
-            currentListId={selectedListId || ""}
+            currentListId={
+              selectedListId ||
+              batchItemsToAdjust?.[0]?.listId ||
+              itemForAdjustParent?.listId ||
+              ""
+            }
             onConfirmMove={async (targetListId, newParentId, moveSubtasks) => {
               const targetItems =
                 batchItemsToAdjust && batchItemsToAdjust.length > 0
@@ -1469,7 +1730,7 @@ export default function ListsPage() {
             itemsToMove={batchItemsToCopy || undefined}
             allLists={lists}
             allItems={items}
-            currentListId={selectedListId || ""}
+            currentListId={selectedListId || batchItemsToCopy?.[0]?.listId || ""}
             mode="copy"
             onConfirmMove={async (targetListId, newParentId, copySubtasks) => {
               if (batchItemsToCopy && batchItemsToCopy.length > 0) {

@@ -127,8 +127,10 @@ interface ListStoreState {
   enterSelectionMode: () => void;
   exitSelectionMode: () => void;
   toggleSelectList: (listId: string) => void;
+  selectAllLists: (listIds: string[]) => void;
   toggleSelectItem: (itemId: string) => void;
   selectAllItems: (itemIds: string[]) => void;
+  pruneSelection: (validListIds: Set<string>, validItemIds: Set<string>) => void;
   clearSelection: () => void;
   toggleCompletedSection: () => void;
 }
@@ -787,7 +789,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     set((state) => ({
       lists: state.lists.filter((l) => !setIds.has(l.id)),
       items: state.items.filter((i) => !setIds.has(i.listId)),
+      selectedListId:
+        state.selectedListId && setIds.has(state.selectedListId) ? null : state.selectedListId,
       selectedListIds: new Set(),
+      selectedItemIds: new Set(),
       isSelectionMode: false,
     }));
 
@@ -1492,8 +1497,37 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     const all = get().items;
     const now = Date.now();
     const itemSet = new Set(itemIds);
+    const byId = new Map(all.map((i) => [i.id, i]));
 
-    // If moveSubtasks, get all descendants
+    // Cycle check: newParentId cannot be one of the selected items or their descendants
+    const forbidden = new Set<string>(itemIds);
+    for (const id of itemIds) {
+      for (const d of getItemDescendantIds(id, all)) {
+        forbidden.add(d);
+      }
+    }
+    if (newParentId && forbidden.has(newParentId)) {
+      console.warn("Prevented cyclic reparenting in moveItemsToParent");
+      return;
+    }
+
+    // Identify top-most selected items (whose ancestors are not also selected)
+    const topRootIds = new Set<string>();
+    for (const id of itemIds) {
+      let curr = byId.get(id)?.parentId || null;
+      const seen = new Set<string>([id]);
+      let hasSelectedAncestor = false;
+      while (curr && !seen.has(curr)) {
+        seen.add(curr);
+        if (itemSet.has(curr)) {
+          hasSelectedAncestor = true;
+          break;
+        }
+        curr = byId.get(curr)?.parentId || null;
+      }
+      if (!hasSelectedAncestor) topRootIds.add(id);
+    }
+
     const allMovedIds = new Set<string>();
     for (const id of itemIds) {
       allMovedIds.add(id);
@@ -1504,50 +1538,76 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }
     }
 
+    const changedIds = new Set<string>();
     const updated = all.map((item) => {
-      if (itemSet.has(item.id)) {
-        return {
-          ...item,
-          listId: targetListId,
-          parentId: newParentId,
-          updatedAt: now,
-        };
+      if (moveSubtasks) {
+        if (topRootIds.has(item.id)) {
+          changedIds.add(item.id);
+          return {
+            ...item,
+            listId: targetListId,
+            parentId: newParentId,
+            updatedAt: now,
+          };
+        }
+        if (allMovedIds.has(item.id)) {
+          changedIds.add(item.id);
+          return {
+            ...item,
+            listId: targetListId,
+            updatedAt: now,
+          };
+        }
+        return item;
+      } else {
+        if (itemSet.has(item.id)) {
+          changedIds.add(item.id);
+          return {
+            ...item,
+            listId: targetListId,
+            parentId: newParentId,
+            updatedAt: now,
+          };
+        }
+        if (item.parentId && itemSet.has(item.parentId)) {
+          // Climb past any selected ancestors to find nearest non-selected parent (or null)
+          let fallbackParent: string | null = byId.get(item.parentId)?.parentId || null;
+          const seen = new Set<string>([item.id, item.parentId]);
+          while (fallbackParent && itemSet.has(fallbackParent) && !seen.has(fallbackParent)) {
+            seen.add(fallbackParent);
+            fallbackParent = byId.get(fallbackParent)?.parentId || null;
+          }
+          changedIds.add(item.id);
+          return {
+            ...item,
+            parentId: fallbackParent,
+            updatedAt: now,
+          };
+        }
+        return item;
       }
-      if (allMovedIds.has(item.id)) {
-        return {
-          ...item,
-          listId: targetListId,
-          updatedAt: now,
-        };
-      }
-      if (!moveSubtasks && item.parentId && itemSet.has(item.parentId)) {
-        const origParent = all.find((p) => p.id === item.parentId)?.parentId || null;
-        return {
-          ...item,
-          parentId: origParent,
-          updatedAt: now,
-        };
-      }
-      return item;
     });
 
     set({
       items: updated,
       selectedItemIds: new Set(),
+      selectedListIds: new Set(),
       isSelectionMode: false,
     });
 
-    const changedItems = updated.filter((i) => allMovedIds.has(i.id));
-    for (const itm of changedItems) {
-      await supabase
-        .from("list_items")
-        .update({
-          list_id: itm.listId,
-          parent_id: itm.parentId,
-          updated_at: now,
-        })
-        .eq("id", itm.id);
-    }
+    const changedItems = updated.filter((i) => changedIds.has(i.id));
+    await Promise.all(
+      changedItems.map((itm) =>
+        supabase
+          .from("list_items")
+          .update({
+            list_id: itm.listId,
+            parent_id: itm.parentId,
+            updated_at: now,
+          })
+          .eq("id", itm.id)
+      )
+    );
   },
 
   copyItemsToParent: async (
@@ -1732,7 +1792,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }
   },
 
-  setSelectedListId: (listId: string | null) => set({ selectedListId: listId, itemSearchQuery: "" }),
+  setSelectedListId: (listId: string | null) =>
+    set({
+      selectedListId: listId,
+      itemSearchQuery: "",
+      isSelectionMode: false,
+      selectedListIds: new Set(),
+      selectedItemIds: new Set(),
+    }),
   setSearchQuery: (query: string) => set({ searchQuery: query }),
   setItemSearchQuery: (query: string) => set({ itemSearchQuery: query }),
 
@@ -1746,6 +1813,18 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       const next = new Set(state.selectedListIds);
       if (next.has(listId)) next.delete(listId);
       else next.add(listId);
+      return { selectedListIds: next };
+    }),
+
+  selectAllLists: (listIds: string[]) =>
+    set((state) => {
+      const next = new Set(state.selectedListIds);
+      const allSelected = listIds.length > 0 && listIds.every((id) => next.has(id));
+      if (allSelected) {
+        listIds.forEach((id) => next.delete(id));
+      } else {
+        listIds.forEach((id) => next.add(id));
+      }
       return { selectedListIds: next };
     }),
 
@@ -1767,6 +1846,25 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         itemIds.forEach((id) => next.add(id));
       }
       return { selectedItemIds: next };
+    }),
+
+  pruneSelection: (validListIds: Set<string>, validItemIds: Set<string>) =>
+    set((state) => {
+      if (!state.isSelectionMode) return state;
+      let listChanged = false;
+      const nextLists = new Set<string>();
+      state.selectedListIds.forEach((id) => {
+        if (validListIds.has(id)) nextLists.add(id);
+        else listChanged = true;
+      });
+      let itemChanged = false;
+      const nextItems = new Set<string>();
+      state.selectedItemIds.forEach((id) => {
+        if (validItemIds.has(id)) nextItems.add(id);
+        else itemChanged = true;
+      });
+      if (!listChanged && !itemChanged) return state;
+      return { selectedListIds: nextLists, selectedItemIds: nextItems };
     }),
 
   clearSelection: () => set({ selectedListIds: new Set(), selectedItemIds: new Set() }),
