@@ -43,6 +43,7 @@ interface ManageBucketCardProps {
   hasSelectedInboxChip: boolean;
   selectedInboxTitle?: string;
   dragPayloadType: "inbox" | "staged" | "row" | null;
+  isSaving?: boolean;
   onTapDropHere: () => void;
   onDropInboxItem: (inboxId: string, insertIndex?: number) => void;
   onDropStagedFromOtherBucket: (stagedId: string, fromBucketId: string, insertIndex?: number) => void;
@@ -69,6 +70,7 @@ export function ManageBucketCard({
   hasSelectedInboxChip,
   selectedInboxTitle,
   dragPayloadType,
+  isSaving = false,
   onTapDropHere,
   onDropInboxItem,
   onDropStagedFromOtherBucket,
@@ -205,6 +207,7 @@ export function ManageBucketCard({
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    if (isSaving) return;
 
     const payloadRaw = e.dataTransfer.getData("application/kairo-manage");
     if (!payloadRaw) return;
@@ -509,17 +512,19 @@ export function ManageBucketCard({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => onSaveBucket(existingDirectChildren)}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#68DBA9]/15 hover:bg-[#68DBA9]/25 border border-[#68DBA9]/40 text-[#68DBA9] text-[11px] font-bold transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#68DBA9]/15 hover:bg-[#68DBA9]/25 border border-[#68DBA9]/40 text-[#68DBA9] text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             title="Save changes to Lists tab & close card"
           >
             <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>Save</span>
+            <span>{isSaving ? "Saving..." : "Save"}</span>
           </button>
           <button
             type="button"
+            disabled={isSaving}
             onClick={onDiscardBucket}
-            className="p-1.5 rounded-lg bg-[#93000A]/25 hover:bg-[#93000A]/45 border border-[#93000A]/40 text-[#FFB4AB] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg bg-[#93000A]/25 hover:bg-[#93000A]/45 border border-[#93000A]/40 text-[#FFB4AB] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             title="Discard staged adjustments (returns staged items to top tray)"
           >
             <X className="w-3.5 h-3.5" />

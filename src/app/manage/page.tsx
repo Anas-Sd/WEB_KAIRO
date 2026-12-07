@@ -51,6 +51,7 @@ export default function ManagePage() {
   const {
     inboxItems,
     buckets,
+    savingBucketIds,
     initManageState,
     addInboxItems,
     updateInboxItem,
@@ -405,6 +406,7 @@ export default function ManagePage() {
                             hasSelectedInboxChip={!!selectedInboxItem}
                             selectedInboxTitle={selectedInboxItem?.title}
                             dragPayloadType={dragPayloadType}
+                            isSaving={savingBucketIds.includes(bucket.bucketId)}
                             onTapDropHere={() => {
                               if (selectedInboxItem) {
                                 transferInboxToBucket(

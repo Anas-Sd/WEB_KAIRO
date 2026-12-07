@@ -76,6 +76,7 @@ interface ListStoreState {
     titles: string[],
     parentId?: string | null
   ) => Promise<void>;
+  insertItemsBatch: (items: ListItem[]) => Promise<void>;
   updateItem: (userCode: string, itemId: string, patch: Partial<ListItem>) => Promise<void>;
   toggleItemCompletion: (userCode: string, itemId: string) => Promise<void>;
   deleteItem: (userCode: string, itemId: string, cascade: boolean) => Promise<void>;
@@ -1110,6 +1111,26 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     await supabase.from("list_items").insert(dtos);
   },
 
+  insertItemsBatch: async (batchItems: ListItem[]) => {
+    if (batchItems.length === 0) return;
+    const uniqueToInsert: ListItem[] = [];
+    const seen = new Set<string>(get().items.map((i) => i.id));
+    for (const item of batchItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        uniqueToInsert.push(item);
+      }
+    }
+    if (uniqueToInsert.length === 0) return;
+
+    set((state) => ({ items: [...state.items, ...uniqueToInsert] }));
+    const dtos = uniqueToInsert.map(itemDomainToDto);
+    const { error } = await supabase.from("list_items").insert(dtos);
+    if (error) {
+      console.error("Failed to batch insert list items in Supabase:", error);
+    }
+  },
+
   updateItem: async (userCode: string, itemId: string, patch: Partial<ListItem>) => {
     const now = Date.now();
     set((state) => ({
@@ -1692,7 +1713,9 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   },
 
   reorderItems: async (userCode: string, reorderedItems: ListItem[]) => {
+    const prevById = new Map(get().items.map((i) => [i.id, i]));
     const updated = reorderedItems.map((item, idx) => ({ ...item, position: idx }));
+    const changed = updated.filter((item) => prevById.get(item.id)?.position !== item.position);
     set((state) => {
       const reorderedIds = new Set(updated.map((u) => u.id));
       return {
@@ -1700,8 +1723,12 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       };
     });
 
-    for (const item of updated) {
-      await supabase.from("list_items").update({ position: item.position }).eq("id", item.id);
+    if (changed.length > 0) {
+      await Promise.all(
+        changed.map((item) =>
+          supabase.from("list_items").update({ position: item.position }).eq("id", item.id)
+        )
+      );
     }
   },
 

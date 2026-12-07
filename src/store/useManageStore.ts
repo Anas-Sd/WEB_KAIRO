@@ -50,6 +50,7 @@ interface ManageState {
   updatedAt: number;
   initializedForUser: string | null;
   isSyncingRemote: boolean;
+  savingBucketIds: string[];
 
   initManageState: (userCode: string) => Promise<void>;
   addInboxItems: (userCode: string, titles: string[]) => void;
@@ -145,8 +146,9 @@ function readLocalSnapshot(userCode: string): ManagePersistedSnapshot | null {
 }
 
 let remoteSyncTimer: ReturnType<typeof setTimeout> | null = null;
+const activeSaveLocks = new Set<string>();
 
-function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
+function writeLocalSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
   if (typeof window !== "undefined" && userCode) {
     try {
       window.localStorage.setItem(
@@ -157,6 +159,10 @@ function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
       // ignore storage quota errors
     }
   }
+}
+
+function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
+  writeLocalSnapshot(userCode, snapshot);
 
   if (!userCode) return;
   if (remoteSyncTimer) clearTimeout(remoteSyncTimer);
@@ -171,6 +177,24 @@ function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
       // Optional table fallback: keep local persistence silently working
     }
   }, 450);
+}
+
+async function persistSnapshotNow(userCode: string, snapshot: ManagePersistedSnapshot) {
+  writeLocalSnapshot(userCode, snapshot);
+  if (!userCode) return;
+  if (remoteSyncTimer) {
+    clearTimeout(remoteSyncTimer);
+    remoteSyncTimer = null;
+  }
+  try {
+    await supabase.from("manage_state").upsert({
+      user_code: userCode,
+      payload: JSON.stringify(snapshot),
+      updated_at: snapshot.updatedAt,
+    });
+  } catch {
+    // Optional table fallback: keep local persistence silently working
+  }
 }
 
 function getStagedDescendantIds(rootId: string, staged: ManageStagedItem[]): Set<string> {
@@ -195,6 +219,7 @@ export const useManageStore = create<ManageState>((set, get) => ({
   updatedAt: 0,
   initializedForUser: null,
   isSyncingRemote: false,
+  savingBucketIds: [],
 
   initManageState: async (userCode: string) => {
     if (!userCode) return;
@@ -336,9 +361,10 @@ export const useManageStore = create<ManageState>((set, get) => ({
     const nextInbox = get().inboxItems.filter((i) => i.id !== inboxId);
     const nextBuckets = get().buckets.map((b) => {
       if (b.bucketId !== bucketId) return b;
-      const nextStaged = [...b.stagedItems, staged];
+      const alreadyStaged = b.stagedItems.some((s) => s.id === staged.id);
+      const nextStaged = alreadyStaged ? b.stagedItems : [...b.stagedItems, staged];
       let nextOrder = b.orderedItemIds;
-      if (parentId === null) {
+      if (parentId === null && !nextOrder.includes(staged.id)) {
         nextOrder = [...b.orderedItemIds];
         if (insertIndex !== undefined && insertIndex >= 0 && insertIndex <= nextOrder.length) {
           nextOrder.splice(insertIndex, 0, staged.id);
@@ -402,7 +428,7 @@ export const useManageStore = create<ManageState>((set, get) => ({
         }
         return {
           ...b,
-          stagedItems: [...b.stagedItems, ...movingItems],
+          stagedItems: [...b.stagedItems.filter((s) => !movingIds.has(s.id)), ...movingItems],
           orderedItemIds: nextOrder,
         };
       }
@@ -628,122 +654,143 @@ export const useManageStore = create<ManageState>((set, get) => ({
   },
 
   saveBucket: async (userCode, bucketId, existingDirectChildren) => {
+    if (activeSaveLocks.has(bucketId)) return false;
     const bucket = get().buckets.find((b) => b.bucketId === bucketId);
     if (!bucket) return false;
 
-    const listStore = useListStore.getState();
-    const rootParentId = bucket.targetType === "item" ? bucket.targetId : null;
-    const staged = bucket.stagedItems;
-    const now = Date.now();
+    activeSaveLocks.add(bucketId);
+    set((state) => ({
+      savingBucketIds: state.savingBucketIds.includes(bucketId)
+        ? state.savingBucketIds
+        : [...state.savingBucketIds, bucketId],
+    }));
 
-    // Compute exact final order of direct children (existing + staged top-level items)
-    const stagedTop = staged.filter((s) => s.parentId === null);
-    const directIdsSet = new Set<string>([
-      ...existingDirectChildren.map((e) => e.id),
-      ...stagedTop.map((s) => s.id),
-    ]);
-    const orderedIds = [
-      ...bucket.orderedItemIds.filter((id) => directIdsSet.has(id)),
-      ...Array.from(directIdsSet).filter((id) => !bucket.orderedItemIds.includes(id)),
-    ];
-    const posMap = new Map<string, number>();
-    orderedIds.forEach((id, idx) => posMap.set(id, idx));
+    try {
+      const listStore = useListStore.getState();
+      const rootParentId = bucket.targetType === "item" ? bucket.targetId : null;
+      // Defensive deduplication by staged item id so a staged item can never be saved twice
+      const staged = Array.from(
+        new Map(bucket.stagedItems.map((s) => [s.id, s])).values()
+      );
+      const now = Date.now();
 
-    // Reorder existing direct children if changed
-    const existingById = new Map(existingDirectChildren.map((e) => [e.id, e]));
-    const reorderedExisting = orderedIds
-      .map((id) => existingById.get(id))
-      .filter((x): x is ListItem => !!x)
-      .map((itm) => ({ ...itm, position: posMap.get(itm.id) ?? itm.position }));
-    if (reorderedExisting.length > 0) {
-      await listStore.reorderItems(userCode, reorderedExisting);
-    }
+      // Compute exact final order of direct children (existing + staged top-level items)
+      const stagedTop = staged.filter((s) => s.parentId === null);
+      const directIdsSet = new Set<string>([
+        ...existingDirectChildren.map((e) => e.id),
+        ...stagedTop.map((s) => s.id),
+      ]);
+      const orderedIds = [
+        ...bucket.orderedItemIds.filter((id) => directIdsSet.has(id)),
+        ...Array.from(directIdsSet).filter((id) => !bucket.orderedItemIds.includes(id)),
+      ];
+      const posMap = new Map<string, number>();
+      orderedIds.forEach((id, idx) => posMap.set(id, idx));
 
-    // Insert staged items wave-by-wave (BFS: top-level first, then subtasks)
-    const existingIdsSet = new Set(listStore.items.map((i) => i.id));
-    const stagedIdsSet = new Set(staged.map((s) => s.id));
-    const insertedMap = new Map<string, string>(); // staged.id -> created ListItem.id
-
-    // Wave 1: staged items whose parentId is null OR points to an existing ListItem
-    let remaining = [...staged];
-    let guard = 0;
-    while (remaining.length > 0 && guard < 15) {
-      guard += 1;
-      const ready: ManageStagedItem[] = [];
-      const notReady: ManageStagedItem[] = [];
-
-      for (const s of remaining) {
-        const parentIsReady =
-          s.parentId === null ||
-          (!stagedIdsSet.has(s.parentId) && existingIdsSet.has(s.parentId)) ||
-          insertedMap.has(s.parentId);
-        if (parentIsReady) ready.push(s);
-        else notReady.push(s);
+      // Check if existing direct children changed relative order or shifted positions due to staged items before them
+      const existingById = new Map(existingDirectChildren.map((e) => [e.id, e]));
+      const positionedExisting = orderedIds
+        .map((id) => existingById.get(id))
+        .filter((x): x is ListItem => !!x)
+        .map((itm) => ({ ...itm, position: posMap.get(itm.id) ?? itm.position }));
+      const hasExistingPositionChange = positionedExisting.some(
+        (itm) => existingById.get(itm.id)?.position !== itm.position
+      );
+      if (hasExistingPositionChange) {
+        await listStore.reorderItems(userCode, positionedExisting);
       }
 
-      if (ready.length === 0) break;
+      // Insert staged items wave-by-wave (BFS: top-level first, then subtasks) in batched DB calls
+      const existingIdsSet = new Set(useListStore.getState().items.map((i) => i.id));
+      const stagedIdsSet = new Set(staged.map((s) => s.id));
+      const insertedMap = new Map<string, string>(); // staged.id -> created ListItem.id
+      const childSiblingOffset = new Map<string, number>();
 
-      for (let i = 0; i < ready.length; i++) {
-        const s = ready[i];
-        const resolvedParentId =
-          s.parentId === null
-            ? rootParentId
-            : insertedMap.get(s.parentId) ?? s.parentId;
-        const created = await listStore.createItem(
-          userCode,
-          bucket.listId,
-          s.title,
-          resolvedParentId,
-          s.notes,
-          s.targetDate,
-          s.targetDateMillis,
-          s.iconName || "list"
-        );
-        if (created) {
-          insertedMap.set(s.id, created.id);
-          const desiredPos = posMap.get(s.id);
-          if (desiredPos !== undefined || s.isCompleted) {
-            await listStore.updateItem(userCode, created.id, {
-              ...(desiredPos !== undefined ? { position: desiredPos } : {}),
-              ...(s.isCompleted ? { isCompleted: true, completedAt: now } : {}),
-            });
-          }
+      for (const item of useListStore.getState().items) {
+        if (item.listId === bucket.listId && item.parentId) {
+          childSiblingOffset.set(
+            item.parentId,
+            (childSiblingOffset.get(item.parentId) || 0) + 1
+          );
         }
       }
 
-      remaining = notReady;
-    }
+      let remaining = [...staged];
+      let guard = 0;
+      while (remaining.length > 0 && guard < 15) {
+        guard += 1;
+        const ready: ManageStagedItem[] = [];
+        const notReady: ManageStagedItem[] = [];
 
-    // Re-apply final position order cleanly across newly created + existing direct children
-    const freshDirect = useListStore
-      .getState()
-      .items.filter(
-        (i) => i.listId === bucket.listId && (i.parentId || null) === rootParentId
-      );
-    const finalOrdered: ListItem[] = [];
-    for (const origId of orderedIds) {
-      const mappedId = insertedMap.get(origId) || origId;
-      const match = freshDirect.find((i) => i.id === mappedId);
-      if (match) finalOrdered.push(match);
-    }
-    for (const extra of freshDirect) {
-      if (!finalOrdered.some((f) => f.id === extra.id)) {
-        finalOrdered.push(extra);
+        for (const s of remaining) {
+          const parentIsReady =
+            s.parentId === null ||
+            (!stagedIdsSet.has(s.parentId) && existingIdsSet.has(s.parentId)) ||
+            insertedMap.has(s.parentId);
+          if (parentIsReady) ready.push(s);
+          else notReady.push(s);
+        }
+
+        if (ready.length === 0) break;
+
+        const waveItems: ListItem[] = ready.map((s, idx) => {
+          const resolvedParentId =
+            s.parentId === null
+              ? rootParentId
+              : insertedMap.get(s.parentId) ?? s.parentId;
+          // Reuse staged UUID when unused in list_items so DB PK prevents any duplicate insert
+          const newId = !existingIdsSet.has(s.id) ? s.id : crypto.randomUUID();
+          existingIdsSet.add(newId);
+          insertedMap.set(s.id, newId);
+
+          let position: number;
+          if (s.parentId === null) {
+            position = posMap.get(s.id) ?? idx;
+          } else {
+            const pKey = resolvedParentId || "__root__";
+            const nextChildPos = childSiblingOffset.get(pKey) || 0;
+            childSiblingOffset.set(pKey, nextChildPos + 1);
+            position = nextChildPos;
+          }
+
+          return {
+            id: newId,
+            userCode,
+            listId: bucket.listId,
+            parentId: resolvedParentId,
+            title: s.title.trim() || s.title,
+            iconName: s.iconName || "list",
+            notes: s.notes || null,
+            targetDate: s.targetDate || null,
+            targetDateMillis: s.targetDateMillis || null,
+            isCompleted: s.isCompleted,
+            position,
+            completedAt: s.isCompleted ? now : null,
+            createdAt: s.createdAt || now + idx,
+            updatedAt: now + idx,
+          };
+        });
+
+        await listStore.insertItemsBatch(waveItems);
+        remaining = notReady;
       }
-    }
-    if (finalOrdered.length > 0) {
-      await listStore.reorderItems(userCode, finalOrdered);
-    }
 
-    // Remove saved bucket from Manage board
-    const nextBuckets = get().buckets.filter((b) => b.bucketId !== bucketId);
-    const snapshot = { inboxItems: get().inboxItems, buckets: nextBuckets, updatedAt: Date.now() };
-    set({ ...snapshot, userCode });
-    persistSnapshot(userCode, snapshot);
-    return true;
+      // Remove saved bucket from Manage board and flush immediately to Supabase manage_state
+      const nextBuckets = get().buckets.filter((b) => b.bucketId !== bucketId);
+      const snapshot = { inboxItems: get().inboxItems, buckets: nextBuckets, updatedAt: Date.now() };
+      set({ ...snapshot, userCode });
+      await persistSnapshotNow(userCode, snapshot);
+      return true;
+    } finally {
+      activeSaveLocks.delete(bucketId);
+      set((state) => ({
+        savingBucketIds: state.savingBucketIds.filter((id) => id !== bucketId),
+      }));
+    }
   },
 
   discardBucket: async (userCode, bucketId) => {
+    if (activeSaveLocks.has(bucketId)) return;
     const bucket = get().buckets.find((b) => b.bucketId === bucketId);
     if (!bucket) return;
 
@@ -769,10 +816,14 @@ export const useManageStore = create<ManageState>((set, get) => ({
       }
     }
 
-    const nextInbox = [...get().inboxItems, ...returned];
+    const existingInboxIds = new Set(get().inboxItems.map((i) => i.id));
+    const nextInbox = [
+      ...get().inboxItems,
+      ...returned.filter((r) => !existingInboxIds.has(r.id)),
+    ];
     const nextBuckets = get().buckets.filter((b) => b.bucketId !== bucketId);
     const snapshot = { inboxItems: nextInbox, buckets: nextBuckets, updatedAt: now };
     set({ ...snapshot, userCode });
-    persistSnapshot(userCode, snapshot);
+    await persistSnapshotNow(userCode, snapshot);
   },
 }));
