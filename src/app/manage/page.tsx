@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { AnimatePresence } from "framer-motion";
 import * as Dialog from "@radix-ui/react-dialog";
+import { format } from "date-fns";
 import {
   Plus,
   Search,
@@ -19,7 +20,12 @@ import { AppShell } from "@/components/AppShell";
 import { AppHeader } from "@/components/AppHeader";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
-import { ManageInboxItem, useManageStore } from "@/store/useManageStore";
+import { useTaskStore } from "@/store/useTaskStore";
+import {
+  ManageInboxItem,
+  ManageTaskSection,
+  useManageStore,
+} from "@/store/useManageStore";
 import {
   AddMultipleItemsDialog,
   EditItemDialog,
@@ -29,7 +35,24 @@ import { AddSubtasksToLeafDialog } from "@/components/AddSubtasksToLeafDialog";
 import { AdjustItemParentDialog } from "@/components/AdjustItemParentDialog";
 import { AddListToManageDialog } from "@/components/AddListToManageDialog";
 import { ManageBucketCard, UnifiedBucketRow } from "@/components/ManageBucketCard";
-import { ListItem } from "@/types";
+import {
+  buildSectionScheduleKeepTime,
+  DropToTaskBoxPayload,
+  ManageTaskZone,
+  UnifiedManageTaskRow,
+} from "@/components/ManageTaskZone";
+import {
+  ScheduleManageTaskDialog,
+  ScheduleTaskResult,
+} from "@/components/ScheduleManageTaskDialog";
+import { CreateEditTaskDialog } from "@/components/CreateEditTaskDialog";
+import { TaskDetailsPanel } from "@/components/TaskDetailsPanel";
+import {
+  AdjustParentDialog as AdjustTaskParentDialog,
+  DeleteTaskDialog,
+} from "@/components/TaskDialogs";
+import { ListItem, Task, ToneOption } from "@/types";
+import { determineTaskSection, parseDueDateMillis } from "@/lib/dateUtils";
 
 export default function ManagePage() {
   const { user } = useAuthStore();
@@ -49,9 +72,24 @@ export default function ManagePage() {
   } = useListStore();
 
   const {
+    tasks,
+    createTask,
+    updateTask,
+    toggleTaskCompletion,
+    deleteTask,
+    adjustParent: adjustTaskParent,
+    snoozeTask,
+  } = useTaskStore();
+
+  const {
     inboxItems,
     buckets,
+    stagedTasks,
+    stagedTaskMoves,
+    openedTaskSections,
+    expandedTaskSection,
     savingBucketIds,
+    savingTaskSections,
     initManageState,
     addInboxItems,
     updateInboxItem,
@@ -68,6 +106,17 @@ export default function ManagePage() {
     deleteStagedItem,
     saveBucket,
     discardBucket,
+    transferInboxToTaskSection,
+    transferListStagedToTaskSection,
+    moveStagedTaskToListBucket,
+    moveTaskBetweenManageSections,
+    toggleExpandedTaskSection,
+    updateStagedTask,
+    addSubtaskToStagedTask,
+    returnStagedTaskToInbox,
+    deleteStagedTask,
+    saveTaskSection,
+    discardTaskSection,
   } = useManageStore();
 
   useEffect(() => {
@@ -75,6 +124,42 @@ export default function ManagePage() {
       initManageState(userCode);
     }
   }, [userCode, initManageState]);
+
+  // Resizable bottom split ratio (Tasks left | Lists right)
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    if (typeof window !== "undefined") {
+      const saved = Number(window.localStorage.getItem("kairo_manage_split_ratio"));
+      if (!Number.isNaN(saved) && saved >= 0.24 && saved <= 0.72) return saved;
+    }
+    return 0.36;
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+
+  const handleStartSplitDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setIsResizingSplit(true);
+    const onMove = (ev: PointerEvent) => {
+      const rect = splitContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const raw = (ev.clientX - rect.left) / rect.width;
+      const clamped = Math.min(0.72, Math.max(0.24, raw));
+      setSplitRatio(clamped);
+    };
+    const onUp = () => {
+      setIsResizingSplit(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (typeof window !== "undefined") {
+        setSplitRatio((curr) => {
+          window.localStorage.setItem("kairo_manage_split_ratio", curr.toFixed(3));
+          return curr;
+        });
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const [addInboxOpen, setAddInboxOpen] = useState(false);
   const [editingInboxItem, setEditingInboxItem] = useState<ManageInboxItem | null>(null);
@@ -86,8 +171,37 @@ export default function ManagePage() {
   const [bucketSearchQuery, setBucketSearchQuery] = useState("");
   const [showBucketSearch, setShowBucketSearch] = useState(false);
 
-  const [dragPayloadType, setDragPayloadType] = useState<"inbox" | "staged" | "row" | null>(null);
+  const [dragPayloadType, setDragPayloadType] = useState<
+    "inbox" | "staged" | "row" | "manage_task" | null
+  >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Schedule Task Date & Time popup state
+  const [schedulePrompt, setSchedulePrompt] = useState<{
+    mode: "inbox" | "list_staged" | "reschedule_task";
+    id: string;
+    bucketId?: string;
+    isStagedTask?: boolean;
+    title: string;
+    initialSection?: ManageTaskSection;
+    initialDueDateIso?: string;
+    initialTime?: string | null;
+  } | null>(null);
+
+  // Task 3-dots dialogs for Left Tasks Zone
+  const [taskDetailsRow, setTaskDetailsRow] = useState<UnifiedManageTaskRow | null>(null);
+  const [editTaskModal, setEditTaskModal] = useState<{
+    isStaged: boolean;
+    task: Task;
+    stagedId?: string;
+    parentForNewSubtask?: UnifiedManageTaskRow | null;
+  } | null>(null);
+  const [adjustTaskParentRow, setAdjustTaskParentRow] = useState<UnifiedManageTaskRow | null>(
+    null
+  );
+  const [deleteTaskModalRow, setDeleteTaskModalRow] = useState<UnifiedManageTaskRow | null>(
+    null
+  );
 
   // Dialog states for items inside bottom Manage bucket cards
   const [detailsRow, setDetailsRow] = useState<{ bucketId: string; row: UnifiedBucketRow } | null>(
@@ -181,6 +295,113 @@ export default function ManagePage() {
       createdAt: row.staged?.createdAt || Date.now(),
       updatedAt: row.staged?.updatedAt || Date.now(),
     };
+  };
+
+  const toSyntheticTask = (row: UnifiedManageTaskRow): Task => {
+    if (row.existing) return row.existing;
+    return {
+      id: row.id,
+      title: row.title,
+      notes: row.notes,
+      priority: row.staged?.priority || "LOW",
+      dueDate: row.dueDate,
+      dueDateMillis: row.dueDateMillis,
+      dueTime: row.dueTime,
+      location: null,
+      attachmentName: null,
+      attachmentUri: null,
+      isCompleted: row.isCompleted,
+      section: row.section === "TOMORROW" ? "UPCOMING" : row.section,
+      createdAt: row.staged?.createdAt || Date.now(),
+      updatedAt: row.staged?.updatedAt || Date.now(),
+      completedAt: null,
+      alarmToneUri: null,
+      alarmToneTitle: "Default Alarm Tone",
+      repeatType: null,
+      repeatDays: null,
+      repeatDates: null,
+      parentId: row.staged?.parentId || null,
+      position: 0,
+      latitude: null,
+      longitude: null,
+      locationRadius: 500,
+      snoozeUntilMillis: null,
+      userCode,
+    };
+  };
+
+  const recentTones = useMemo<ToneOption[]>(() => {
+    const map = new Map<string, ToneOption>();
+    for (const t of tasks) {
+      if (t.alarmToneTitle) {
+        map.set(t.alarmToneTitle, {
+          title: t.alarmToneTitle,
+          uri: t.alarmToneUri,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [tasks]);
+
+  const openScheduleForPayload = (
+    payload: DropToTaskBoxPayload,
+    preferredSection: ManageTaskSection = "TODAY"
+  ) => {
+    if (payload.kind === "inbox") {
+      const chip = inboxItems.find((i) => i.id === payload.id);
+      if (!chip) return;
+      setSchedulePrompt({
+        mode: "inbox",
+        id: chip.id,
+        title: chip.title,
+        initialSection: preferredSection,
+      });
+    } else if (payload.kind === "staged" && payload.bucketId) {
+      const b = buckets.find((x) => x.bucketId === payload.bucketId);
+      const st = b?.stagedItems.find((s) => s.id === payload.id);
+      if (!st) return;
+      setSchedulePrompt({
+        mode: "list_staged",
+        id: st.id,
+        bucketId: payload.bucketId,
+        title: st.title,
+        initialSection: preferredSection,
+      });
+    } else if (payload.kind === "manage_task") {
+      setSchedulePrompt({
+        mode: "reschedule_task",
+        id: payload.id,
+        isStagedTask: !!payload.isStaged,
+        title: payload.title || "Task",
+        initialSection: preferredSection,
+        initialTime: payload.currentTime ?? null,
+      });
+    }
+  };
+
+  const handleDropOnSectionTarget = (
+    targetSection: ManageTaskSection,
+    payload: DropToTaskBoxPayload
+  ) => {
+    if (payload.kind === "manage_task") {
+      const existingTime = payload.currentTime ?? null;
+      if (targetSection === "TODAY" || targetSection === "TOMORROW") {
+        // Keep exact same time when dragging between Today & Tomorrow (or from Upcoming)
+        const schedule = buildSectionScheduleKeepTime(targetSection, existingTime);
+        moveTaskBetweenManageSections(
+          userCode,
+          payload.id,
+          !!payload.isStaged,
+          schedule
+        );
+        if (selectedInboxId === payload.id) setSelectedInboxId(null);
+      } else {
+        // Moving to Upcoming: keep time identical and prompt for future date if not already Upcoming
+        openScheduleForPayload(payload, "UPCOMING");
+      }
+      return;
+    }
+    openScheduleForPayload(payload, targetSection);
   };
 
   return (
@@ -307,9 +528,114 @@ export default function ManagePage() {
             </section>
 
             {/* ======================================================= */}
-            {/* BOTTOM SECTION: TARGET LISTS HORIZONTAL WORKSPACE       */}
+            {/* BOTTOM SECTION: SPLIT TASKS ZONE (LEFT) | LISTS (RIGHT) */}
             {/* ======================================================= */}
-            <section className="flex-1 flex flex-col rounded-2xl bg-[#0C0C0F]/60 border border-[#1C1C20] p-3.5 min-h-[340px]">
+            <div
+              ref={splitContainerRef}
+              className={`flex-1 flex flex-row items-stretch min-h-[360px] ${
+                isResizingSplit ? "select-none" : ""
+              }`}
+            >
+              {/* LEFT PANE: TASKS DROP BOX & ACCORDION SECTIONS */}
+              <div
+                style={{ width: `${splitRatio * 100}%` }}
+                className="min-w-[180px] shrink-0 flex flex-col"
+              >
+                <ManageTaskZone
+                  allTasks={tasks}
+                  stagedTasks={stagedTasks}
+                  stagedTaskMoves={stagedTaskMoves}
+                  openedTaskSections={openedTaskSections}
+                  expandedTaskSection={expandedTaskSection}
+                  savingTaskSections={savingTaskSections}
+                  hasSelectedInboxChip={!!selectedInboxItem}
+                  selectedInboxTitle={selectedInboxItem?.title}
+                  dragPayloadType={dragPayloadType}
+                  onTapDropBox={() => {
+                    if (selectedInboxItem) {
+                      setSchedulePrompt({
+                        mode: "inbox",
+                        id: selectedInboxItem.id,
+                        title: selectedInboxItem.title,
+                        initialSection: expandedTaskSection || "TODAY",
+                      });
+                    }
+                  }}
+                  onDropOnTaskDropBox={(payload) =>
+                    openScheduleForPayload(payload, expandedTaskSection || "TODAY")
+                  }
+                  onDropOnSectionTarget={handleDropOnSectionTarget}
+                  onToggleSection={(sec) => toggleExpandedTaskSection(userCode, sec)}
+                  onSaveSection={async (sec) => {
+                    const ok = await saveTaskSection(userCode, sec);
+                    if (ok) showToast(`Saved ${sec.toLowerCase()} tasks to Tasks tab`);
+                  }}
+                  onDiscardSection={async (sec) => {
+                    await discardTaskSection(userCode, sec);
+                    showToast(`Discarded unsaved ${sec.toLowerCase()} tasks`);
+                  }}
+                  onToggleCompletion={(row) => {
+                    if (row.isStaged) {
+                      updateStagedTask(userCode, row.id, {
+                        isCompleted: !row.isCompleted,
+                      });
+                    } else {
+                      toggleTaskCompletion(userCode, row.id);
+                    }
+                  }}
+                  onQuickScheduleRow={(row) =>
+                    setSchedulePrompt({
+                      mode: "reschedule_task",
+                      id: row.id,
+                      isStagedTask: row.isStaged,
+                      title: row.title,
+                      initialSection: row.section,
+                      initialDueDateIso: row.dueDateMillis
+                        ? format(new Date(row.dueDateMillis), "yyyy-MM-dd")
+                        : undefined,
+                      initialTime: row.dueTime,
+                    })
+                  }
+                  onShowDetails={(row) => setTaskDetailsRow(row)}
+                  onEditRow={(row) =>
+                    setEditTaskModal({
+                      isStaged: row.isStaged,
+                      task: toSyntheticTask(row),
+                      stagedId: row.isStaged ? row.id : undefined,
+                    })
+                  }
+                  onAddSubtaskRow={(row) =>
+                    setEditTaskModal({
+                      isStaged: row.isStaged,
+                      task: toSyntheticTask(row),
+                      parentForNewSubtask: row,
+                    })
+                  }
+                  onAdjustParentRow={(row) => setAdjustTaskParentRow(row)}
+                  onReturnStagedToInbox={(id) => returnStagedTaskToInbox(userCode, id)}
+                  onDeleteRow={(row) => setDeleteTaskModalRow(row)}
+                  onDragManageTaskStart={() => setDragPayloadType("manage_task")}
+                  onDragEnd={() => setDragPayloadType(null)}
+                />
+              </div>
+
+              {/* DRAGGABLE VERTICAL DIVIDER (Red-circled handle) */}
+              <div
+                onPointerDown={handleStartSplitDrag}
+                title="Drag left/right to resize Tasks & Lists panes"
+                className="w-3 mx-0.5 flex items-center justify-center cursor-col-resize group touch-none shrink-0"
+              >
+                <div
+                  className={`w-1 h-16 rounded-full transition-colors ${
+                    isResizingSplit
+                      ? "bg-[#5A45FF] h-24"
+                      : "bg-[#27272E] group-hover:bg-[#C5C0FF]/70"
+                  }`}
+                />
+              </div>
+
+              {/* RIGHT PANE: NORMAL TARGET LISTS HORIZONTAL WORKSPACE */}
+              <section className="flex-1 min-w-0 flex flex-col rounded-2xl bg-[#0C0C0F]/60 border border-[#1C1C20] p-3.5 min-h-[340px]">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
                 <div className="flex items-center gap-2">
                   <Layers className="w-4 h-4 text-[#C5C0FF]" />
@@ -437,6 +763,14 @@ export default function ManagePage() {
                                 insertIndex
                               );
                             }}
+                            onDropStagedTaskFromTasksZone={(stagedTaskId, insertIndex) => {
+                              moveStagedTaskToListBucket(
+                                userCode,
+                                stagedTaskId,
+                                bucket.bucketId,
+                                insertIndex
+                              );
+                            }}
                             onReorderRows={(orderedIds) =>
                               reorderBucketItems(userCode, bucket.bucketId, orderedIds)
                             }
@@ -502,6 +836,7 @@ export default function ManagePage() {
                 )}
               </div>
             </section>
+            </div>
           </div>
 
           {/* ======================================================= */}
@@ -826,6 +1161,279 @@ export default function ManagePage() {
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
+
+          {/* 10. Quick Schedule Date & Time Dialog (for Tasks Drop Box / Reschedule) */}
+          <ScheduleManageTaskDialog
+            open={!!schedulePrompt}
+            onOpenChange={(open) => !open && setSchedulePrompt(null)}
+            taskTitle={schedulePrompt?.title || "Task"}
+            initialSection={schedulePrompt?.initialSection || "TODAY"}
+            initialDueDateIso={schedulePrompt?.initialDueDateIso}
+            initialTime={schedulePrompt?.initialTime}
+            onConfirm={(schedule: ScheduleTaskResult) => {
+              if (!schedulePrompt) return;
+              if (schedulePrompt.mode === "inbox") {
+                transferInboxToTaskSection(userCode, schedulePrompt.id, schedule);
+                if (selectedInboxId === schedulePrompt.id) setSelectedInboxId(null);
+              } else if (
+                schedulePrompt.mode === "list_staged" &&
+                schedulePrompt.bucketId
+              ) {
+                transferListStagedToTaskSection(
+                  userCode,
+                  schedulePrompt.bucketId,
+                  schedulePrompt.id,
+                  schedule
+                );
+              } else if (schedulePrompt.mode === "reschedule_task") {
+                moveTaskBetweenManageSections(
+                  userCode,
+                  schedulePrompt.id,
+                  !!schedulePrompt.isStagedTask,
+                  schedule
+                );
+              }
+              setSchedulePrompt(null);
+            }}
+          />
+
+          {/* 11. Task Details Panel (for Tasks in Left Manage Zone) */}
+          <TaskDetailsPanel
+            task={taskDetailsRow ? toSyntheticTask(taskDetailsRow) : null}
+            isOpen={!!taskDetailsRow}
+            onClose={() => setTaskDetailsRow(null)}
+            onEdit={(t) => {
+              const row = taskDetailsRow;
+              setTaskDetailsRow(null);
+              if (row) {
+                setEditTaskModal({
+                  isStaged: row.isStaged,
+                  task: t,
+                  stagedId: row.isStaged ? row.id : undefined,
+                });
+              }
+            }}
+            onDelete={() => {
+              const row = taskDetailsRow;
+              setTaskDetailsRow(null);
+              if (row) setDeleteTaskModalRow(row);
+            }}
+            onSnooze={
+              taskDetailsRow && !taskDetailsRow.isStaged
+                ? (t, mins) => snoozeTask(userCode, t.id, mins)
+                : undefined
+            }
+          />
+
+          {/* 12. Edit Task / Add Subtask Dialog (for Left Tasks Zone) */}
+          <CreateEditTaskDialog
+            open={!!editTaskModal}
+            onOpenChange={(open) => !open && setEditTaskModal(null)}
+            taskToEdit={editTaskModal?.parentForNewSubtask ? null : editTaskModal?.task}
+            parentTask={
+              editTaskModal?.parentForNewSubtask
+                ? toSyntheticTask(editTaskModal.parentForNewSubtask)
+                : null
+            }
+            recentTones={recentTones}
+            onSave={async (data) => {
+              if (!editTaskModal) return;
+              if (editTaskModal.parentForNewSubtask) {
+                const parentRow = editTaskModal.parentForNewSubtask;
+                const dueMs =
+                  data.dueDateMillis ?? parseDueDateMillis(data.dueDate || "Today");
+                const rawSec = determineTaskSection(
+                  data.dueDate || "Today",
+                  dueMs,
+                  data.dueTime ?? null
+                );
+                const mappedSec: ManageTaskSection =
+                  rawSec === "UPCOMING"
+                    ? (data.dueDate || "").toLowerCase().includes("tomorrow")
+                      ? "TOMORROW"
+                      : "UPCOMING"
+                    : "TODAY";
+                if (parentRow.isStaged) {
+                  addSubtaskToStagedTask(userCode, parentRow.id, {
+                    title: data.title || "",
+                    notes: data.notes,
+                    priority: data.priority,
+                    dueDate: data.dueDate || parentRow.dueDate,
+                    dueDateMillis: dueMs,
+                    dueTime: data.dueTime ?? null,
+                    section: parentRow.section || mappedSec,
+                  });
+                } else {
+                  await createTask(userCode, { ...data, parentId: parentRow.id });
+                }
+              } else if (editTaskModal.isStaged && editTaskModal.stagedId) {
+                const dueMs =
+                  data.dueDateMillis ?? parseDueDateMillis(data.dueDate || "Today");
+                const lower = (data.dueDate || "").toLowerCase();
+                const sec: ManageTaskSection = lower.includes("tomorrow")
+                  ? "TOMORROW"
+                  : determineTaskSection(
+                      data.dueDate || "Today",
+                      dueMs,
+                      data.dueTime ?? null
+                    ) === "UPCOMING"
+                  ? "UPCOMING"
+                  : "TODAY";
+                updateStagedTask(userCode, editTaskModal.stagedId, {
+                  title: data.title,
+                  notes: data.notes,
+                  priority: data.priority,
+                  dueDate: data.dueDate,
+                  dueDateMillis: dueMs,
+                  dueTime: data.dueTime ?? null,
+                  section: sec,
+                });
+              } else if (editTaskModal.task) {
+                await updateTask(userCode, editTaskModal.task.id, data);
+              }
+              setEditTaskModal(null);
+            }}
+          />
+
+          {/* 13. Adjust Parent Dialog (for Existing Tasks in Left Zone) */}
+          <AdjustTaskParentDialog
+            open={!!adjustTaskParentRow && !adjustTaskParentRow.isStaged}
+            onOpenChange={(open) => !open && setAdjustTaskParentRow(null)}
+            task={adjustTaskParentRow?.existing || null}
+            allTasks={tasks}
+            onConfirm={async (newParentId, moveSubtasks) => {
+              if (adjustTaskParentRow?.existing) {
+                await adjustTaskParent(
+                  userCode,
+                  adjustTaskParentRow.existing.id,
+                  newParentId,
+                  moveSubtasks
+                );
+              }
+              setAdjustTaskParentRow(null);
+            }}
+          />
+
+          {/* For staged tasks: Adjust section / Return to Brain Dump */}
+          <Dialog.Root
+            open={!!adjustTaskParentRow && adjustTaskParentRow.isStaged}
+            onOpenChange={(open) => !open && setAdjustTaskParentRow(null)}
+          >
+            <Dialog.Portal>
+              <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm" />
+              <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-sm bg-[#0C0C0F] border border-[#1C1C20] rounded-2xl p-5 shadow-2xl">
+                <div className="flex items-center justify-between pb-3 border-b border-[#1C1C20]">
+                  <Dialog.Title className="text-sm font-bold text-white">
+                    Move &quot;{adjustTaskParentRow?.title}&quot;
+                  </Dialog.Title>
+                  <Dialog.Close asChild>
+                    <button type="button" className="p-1 text-[#918EA2] hover:text-white">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </Dialog.Close>
+                </div>
+                <div className="space-y-1.5 my-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (adjustTaskParentRow) {
+                        returnStagedTaskToInbox(userCode, adjustTaskParentRow.id);
+                      }
+                      setAdjustTaskParentRow(null);
+                    }}
+                    className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#161619] border border-[#1C1C20] hover:border-[#38BDF8] text-left text-xs text-[#38BDF8] font-semibold"
+                  >
+                    <ArrowUpToLine className="w-4 h-4 shrink-0" />
+                    <span>Return to Brain Dump (Top Tray)</span>
+                  </button>
+                  {(["TODAY", "TOMORROW", "UPCOMING"] as ManageTaskSection[]).map((sec) => (
+                    <button
+                      key={`move_staged_task_${sec}`}
+                      type="button"
+                      onClick={() => {
+                        if (!adjustTaskParentRow) return;
+                        if (sec === "TODAY" || sec === "TOMORROW") {
+                          moveTaskBetweenManageSections(
+                            userCode,
+                            adjustTaskParentRow.id,
+                            true,
+                            buildSectionScheduleKeepTime(sec, adjustTaskParentRow.dueTime)
+                          );
+                          setAdjustTaskParentRow(null);
+                        } else {
+                          const targetRow = adjustTaskParentRow;
+                          setAdjustTaskParentRow(null);
+                          setSchedulePrompt({
+                            mode: "reschedule_task",
+                            id: targetRow.id,
+                            isStagedTask: true,
+                            title: targetRow.title,
+                            initialSection: "UPCOMING",
+                            initialTime: targetRow.dueTime,
+                          });
+                        }
+                      }}
+                      className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-[#161619] border border-[#1C1C20] hover:border-[#C5C0FF] text-left text-xs text-white font-medium"
+                    >
+                      <FolderTree className="w-4 h-4 text-[#C5C0FF] shrink-0" />
+                      <span>Move to {sec === "TODAY" ? "Today" : sec === "TOMORROW" ? "Tomorrow" : "Upcoming"}</span>
+                    </button>
+                  ))}
+                </div>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+
+          {/* 14. Delete Task Confirmation (Existing or Staged) */}
+          <DeleteTaskDialog
+            open={!!deleteTaskModalRow && !deleteTaskModalRow.isStaged}
+            onOpenChange={(open) => !open && setDeleteTaskModalRow(null)}
+            task={deleteTaskModalRow?.existing || null}
+            hasSubtasks={(deleteTaskModalRow?.subtaskCount || 0) > 0}
+            onConfirm={async (cascade) => {
+              if (deleteTaskModalRow?.existing) {
+                await deleteTask(userCode, deleteTaskModalRow.existing.id, cascade);
+              }
+              setDeleteTaskModalRow(null);
+            }}
+          />
+          {deleteTaskModalRow && deleteTaskModalRow.isStaged && (
+            <Dialog.Root
+              open={true}
+              onOpenChange={(open) => !open && setDeleteTaskModalRow(null)}
+            >
+              <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm" />
+                <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-sm bg-[#0C0C0F] border border-[#1C1C20] rounded-2xl p-5 shadow-2xl">
+                  <Dialog.Title className="text-sm font-bold text-white mb-2">
+                    Delete staged task?
+                  </Dialog.Title>
+                  <p className="text-xs text-[#918EA2] mb-4">
+                    Remove &quot;{deleteTaskModalRow.title}&quot; from Manage?
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTaskModalRow(null)}
+                      className="px-3 py-1.5 text-xs text-[#918EA2] hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteStagedTask(userCode, deleteTaskModalRow.id);
+                        setDeleteTaskModalRow(null);
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#93000A]/80 hover:bg-[#93000A] text-white text-xs font-semibold"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </Dialog.Content>
+              </Dialog.Portal>
+            </Dialog.Root>
+          )}
         </div>
       </AppShell>
   );

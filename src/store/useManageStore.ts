@@ -2,8 +2,36 @@
 
 import { create } from "zustand";
 import { supabase } from "@/lib/supabase";
-import { ListItem } from "@/types";
+import { ListItem, Priority, Task } from "@/types";
+import { determineTaskSection } from "@/lib/dateUtils";
 import { useListStore } from "./useListStore";
+import { useTaskStore } from "./useTaskStore";
+
+export type ManageTaskSection = "TODAY" | "TOMORROW" | "UPCOMING";
+
+export interface ManageStagedTask {
+  id: string;
+  parentId: string | null;
+  title: string;
+  notes: string | null;
+  priority: Priority;
+  dueDate: string;
+  dueDateMillis: number | null;
+  dueTime: string | null;
+  section: ManageTaskSection;
+  isCompleted: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ManageTaskMove {
+  taskId: string;
+  targetSection: ManageTaskSection;
+  dueDate: string;
+  dueDateMillis: number | null;
+  dueTime: string | null;
+  updatedAt: number;
+}
 
 export interface ManageInboxItem {
   id: string;
@@ -40,6 +68,10 @@ export interface ManageBucket {
 interface ManagePersistedSnapshot {
   inboxItems: ManageInboxItem[];
   buckets: ManageBucket[];
+  stagedTasks?: ManageStagedTask[];
+  stagedTaskMoves?: ManageTaskMove[];
+  openedTaskSections?: ManageTaskSection[];
+  expandedTaskSection?: ManageTaskSection | null;
   updatedAt: number;
 }
 
@@ -47,10 +79,15 @@ interface ManageState {
   userCode: string;
   inboxItems: ManageInboxItem[];
   buckets: ManageBucket[];
+  stagedTasks: ManageStagedTask[];
+  stagedTaskMoves: ManageTaskMove[];
+  openedTaskSections: ManageTaskSection[];
+  expandedTaskSection: ManageTaskSection | null;
   updatedAt: number;
   initializedForUser: string | null;
   isSyncingRemote: boolean;
   savingBucketIds: string[];
+  savingTaskSections: ManageTaskSection[];
 
   initManageState: (userCode: string) => Promise<void>;
   addInboxItems: (userCode: string, titles: string[]) => void;
@@ -126,6 +163,69 @@ interface ManageState {
     existingDirectChildren: ListItem[]
   ) => Promise<boolean>;
   discardBucket: (userCode: string, bucketId: string) => Promise<void>;
+
+  // Tasks zone actions (Bottom-Left pane)
+  transferInboxToTaskSection: (
+    userCode: string,
+    inboxId: string,
+    schedule: {
+      section: ManageTaskSection;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+    }
+  ) => void;
+  transferListStagedToTaskSection: (
+    userCode: string,
+    fromBucketId: string,
+    stagedId: string,
+    schedule: {
+      section: ManageTaskSection;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+    }
+  ) => void;
+  moveStagedTaskToListBucket: (
+    userCode: string,
+    stagedTaskId: string,
+    toBucketId: string,
+    insertIndex?: number
+  ) => void;
+  moveTaskBetweenManageSections: (
+    userCode: string,
+    taskId: string,
+    isStaged: boolean,
+    schedule: {
+      section: ManageTaskSection;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+    }
+  ) => void;
+  toggleExpandedTaskSection: (userCode: string, section: ManageTaskSection) => void;
+  updateStagedTask: (
+    userCode: string,
+    stagedTaskId: string,
+    patch: Partial<ManageStagedTask>
+  ) => void;
+  addSubtaskToStagedTask: (
+    userCode: string,
+    parentStagedTaskId: string,
+    payload: {
+      title: string;
+      notes?: string | null;
+      priority?: Priority;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+      section: ManageTaskSection;
+    }
+  ) => void;
+  returnStagedTaskToInbox: (userCode: string, stagedTaskId: string) => void;
+  deleteStagedTask: (userCode: string, stagedTaskId: string) => void;
+  saveTaskSection: (userCode: string, section: ManageTaskSection) => Promise<boolean>;
+  discardTaskSection: (userCode: string, section: ManageTaskSection) => Promise<void>;
 }
 
 const STORAGE_KEY_PREFIX = "kairo_manage_state_";
@@ -147,6 +247,25 @@ function readLocalSnapshot(userCode: string): ManagePersistedSnapshot | null {
 
 let remoteSyncTimer: ReturnType<typeof setTimeout> | null = null;
 const activeSaveLocks = new Set<string>();
+const activeTaskSectionLocks = new Set<ManageTaskSection>();
+
+function buildFullSnapshot(
+  snapshot: ManagePersistedSnapshot,
+  state?: Partial<ManageState>
+): ManagePersistedSnapshot {
+  return {
+    inboxItems: snapshot.inboxItems,
+    buckets: snapshot.buckets,
+    stagedTasks: snapshot.stagedTasks ?? state?.stagedTasks ?? [],
+    stagedTaskMoves: snapshot.stagedTaskMoves ?? state?.stagedTaskMoves ?? [],
+    openedTaskSections: snapshot.openedTaskSections ?? state?.openedTaskSections ?? [],
+    expandedTaskSection:
+      snapshot.expandedTaskSection !== undefined
+        ? snapshot.expandedTaskSection
+        : state?.expandedTaskSection ?? null,
+    updatedAt: snapshot.updatedAt,
+  };
+}
 
 function writeLocalSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
   if (typeof window !== "undefined" && userCode) {
@@ -162,7 +281,8 @@ function writeLocalSnapshot(userCode: string, snapshot: ManagePersistedSnapshot)
 }
 
 function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
-  writeLocalSnapshot(userCode, snapshot);
+  const full = buildFullSnapshot(snapshot, useManageStore.getState());
+  writeLocalSnapshot(userCode, full);
 
   if (!userCode) return;
   if (remoteSyncTimer) clearTimeout(remoteSyncTimer);
@@ -170,8 +290,8 @@ function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
     try {
       await supabase.from("manage_state").upsert({
         user_code: userCode,
-        payload: JSON.stringify(snapshot),
-        updated_at: snapshot.updatedAt,
+        payload: JSON.stringify(full),
+        updated_at: full.updatedAt,
       });
     } catch {
       // Optional table fallback: keep local persistence silently working
@@ -180,7 +300,8 @@ function persistSnapshot(userCode: string, snapshot: ManagePersistedSnapshot) {
 }
 
 async function persistSnapshotNow(userCode: string, snapshot: ManagePersistedSnapshot) {
-  writeLocalSnapshot(userCode, snapshot);
+  const full = buildFullSnapshot(snapshot, useManageStore.getState());
+  writeLocalSnapshot(userCode, full);
   if (!userCode) return;
   if (remoteSyncTimer) {
     clearTimeout(remoteSyncTimer);
@@ -189,8 +310,8 @@ async function persistSnapshotNow(userCode: string, snapshot: ManagePersistedSna
   try {
     await supabase.from("manage_state").upsert({
       user_code: userCode,
-      payload: JSON.stringify(snapshot),
-      updated_at: snapshot.updatedAt,
+      payload: JSON.stringify(full),
+      updated_at: full.updatedAt,
     });
   } catch {
     // Optional table fallback: keep local persistence silently working
@@ -216,10 +337,15 @@ export const useManageStore = create<ManageState>((set, get) => ({
   userCode: "",
   inboxItems: [],
   buckets: [],
+  stagedTasks: [],
+  stagedTaskMoves: [],
+  openedTaskSections: [],
+  expandedTaskSection: null,
   updatedAt: 0,
   initializedForUser: null,
   isSyncingRemote: false,
   savingBucketIds: [],
+  savingTaskSections: [],
 
   initManageState: async (userCode: string) => {
     if (!userCode) return;
@@ -229,6 +355,10 @@ export const useManageStore = create<ManageState>((set, get) => ({
         userCode,
         inboxItems: local?.inboxItems || [],
         buckets: local?.buckets || [],
+        stagedTasks: local?.stagedTasks || [],
+        stagedTaskMoves: local?.stagedTaskMoves || [],
+        openedTaskSections: local?.openedTaskSections || [],
+        expandedTaskSection: local?.expandedTaskSection ?? null,
         updatedAt: local?.updatedAt || 0,
         initializedForUser: userCode,
       });
@@ -250,22 +380,20 @@ export const useManageStore = create<ManageState>((set, get) => ({
         const remoteUpdated = data.updated_at || remote.updatedAt || 0;
         const currentUpdated = get().updatedAt;
         if (remoteUpdated > currentUpdated && Array.isArray(remote.inboxItems) && Array.isArray(remote.buckets)) {
-          set({
-            userCode,
+          const merged: ManagePersistedSnapshot = {
             inboxItems: remote.inboxItems,
             buckets: remote.buckets,
+            stagedTasks: remote.stagedTasks || [],
+            stagedTaskMoves: remote.stagedTaskMoves || [],
+            openedTaskSections: remote.openedTaskSections || [],
+            expandedTaskSection: remote.expandedTaskSection ?? null,
             updatedAt: remoteUpdated,
+          };
+          set({
+            userCode,
+            ...merged,
           });
-          if (typeof window !== "undefined") {
-            window.localStorage.setItem(
-              `${STORAGE_KEY_PREFIX}${userCode}`,
-              JSON.stringify({
-                inboxItems: remote.inboxItems,
-                buckets: remote.buckets,
-                updatedAt: remoteUpdated,
-              })
-            );
-          }
+          writeLocalSnapshot(userCode, merged);
         }
       }
     } catch {
@@ -823,6 +951,549 @@ export const useManageStore = create<ManageState>((set, get) => ({
     ];
     const nextBuckets = get().buckets.filter((b) => b.bucketId !== bucketId);
     const snapshot = { inboxItems: nextInbox, buckets: nextBuckets, updatedAt: now };
+    set({ ...snapshot, userCode });
+    await persistSnapshotNow(userCode, snapshot);
+  },
+
+  // =======================================================
+  // TASKS ZONE (Bottom-Left Pane)
+  // =======================================================
+
+  transferInboxToTaskSection: (userCode, inboxId, schedule) => {
+    const inboxItem = get().inboxItems.find((i) => i.id === inboxId);
+    if (!inboxItem) return;
+    const now = Date.now();
+    const staged: ManageStagedTask = {
+      id: inboxItem.id,
+      parentId: null,
+      title: inboxItem.title,
+      notes: inboxItem.notes || null,
+      priority: "LOW",
+      dueDate: schedule.dueDate,
+      dueDateMillis: schedule.dueDateMillis,
+      dueTime: schedule.dueTime,
+      section: schedule.section,
+      isCompleted: false,
+      createdAt: inboxItem.createdAt,
+      updatedAt: now,
+    };
+
+    const nextInbox = get().inboxItems.filter((i) => i.id !== inboxId);
+    const prevStaged = get().stagedTasks;
+    const nextStagedTasks = prevStaged.some((s) => s.id === staged.id)
+      ? prevStaged
+      : [...prevStaged, staged];
+    const nextOpened = get().openedTaskSections.includes(schedule.section)
+      ? get().openedTaskSections
+      : [...get().openedTaskSections, schedule.section];
+
+    const patch = {
+      inboxItems: nextInbox,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: nextOpened,
+      expandedTaskSection: schedule.section,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  transferListStagedToTaskSection: (userCode, fromBucketId, stagedId, schedule) => {
+    const fromBucket = get().buckets.find((b) => b.bucketId === fromBucketId);
+    const source = fromBucket?.stagedItems.find((s) => s.id === stagedId);
+    if (!fromBucket || !source) return;
+
+    const now = Date.now();
+    const descIds = getStagedDescendantIds(stagedId, fromBucket.stagedItems);
+    const movingIds = new Set([stagedId, ...descIds]);
+
+    const converted: ManageStagedTask[] = fromBucket.stagedItems
+      .filter((s) => movingIds.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        parentId: s.id === stagedId ? null : s.parentId,
+        title: s.title,
+        notes: s.notes || null,
+        priority: "LOW",
+        dueDate: schedule.dueDate,
+        dueDateMillis: schedule.dueDateMillis,
+        dueTime: schedule.dueTime,
+        section: schedule.section,
+        isCompleted: s.isCompleted,
+        createdAt: s.createdAt,
+        updatedAt: now,
+      }));
+
+    const nextBuckets = get().buckets.map((b) =>
+      b.bucketId === fromBucketId
+        ? {
+            ...b,
+            stagedItems: b.stagedItems.filter((s) => !movingIds.has(s.id)),
+            orderedItemIds: b.orderedItemIds.filter((id) => !movingIds.has(id)),
+          }
+        : b
+    );
+    const existingTaskIds = new Set(get().stagedTasks.map((t) => t.id));
+    const nextStagedTasks = [
+      ...get().stagedTasks,
+      ...converted.filter((c) => !existingTaskIds.has(c.id)),
+    ];
+    const nextOpened = get().openedTaskSections.includes(schedule.section)
+      ? get().openedTaskSections
+      : [...get().openedTaskSections, schedule.section];
+
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: nextBuckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: nextOpened,
+      expandedTaskSection: schedule.section,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  moveStagedTaskToListBucket: (userCode, stagedTaskId, toBucketId, insertIndex) => {
+    const targetBucket = get().buckets.find((b) => b.bucketId === toBucketId);
+    const source = get().stagedTasks.find((t) => t.id === stagedTaskId);
+    if (!targetBucket || !source) return;
+
+    const now = Date.now();
+    // Collect root staged task + any staged children
+    const movingIds = new Set<string>([stagedTaskId]);
+    const queue = [stagedTaskId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const st of get().stagedTasks) {
+        if (st.parentId === curr && !movingIds.has(st.id)) {
+          movingIds.add(st.id);
+          queue.push(st.id);
+        }
+      }
+    }
+
+    const convertedListItems: ManageStagedItem[] = get()
+      .stagedTasks.filter((t) => movingIds.has(t.id))
+      .map((t) => ({
+        id: t.id,
+        parentId: t.id === stagedTaskId ? null : t.parentId,
+        title: t.title,
+        iconName: "list",
+        notes: t.notes,
+        targetDate: null,
+        targetDateMillis: null,
+        isCompleted: t.isCompleted,
+        createdAt: t.createdAt,
+        updatedAt: now,
+      }));
+
+    const nextStagedTasks = get().stagedTasks.filter((t) => !movingIds.has(t.id));
+    const nextBuckets = get().buckets.map((b) => {
+      if (b.bucketId !== toBucketId) return b;
+      const filteredExisting = b.stagedItems.filter((s) => !movingIds.has(s.id));
+      let nextOrder = b.orderedItemIds.filter((id) => !movingIds.has(id));
+      if (insertIndex !== undefined && insertIndex >= 0 && insertIndex <= nextOrder.length) {
+        nextOrder.splice(insertIndex, 0, stagedTaskId);
+      } else {
+        nextOrder.push(stagedTaskId);
+      }
+      return {
+        ...b,
+        stagedItems: [...filteredExisting, ...convertedListItems],
+        orderedItemIds: nextOrder,
+      };
+    });
+
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: nextBuckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: get().openedTaskSections,
+      expandedTaskSection: get().expandedTaskSection,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  moveTaskBetweenManageSections: (userCode, taskId, isStaged, schedule) => {
+    const now = Date.now();
+    const nextOpened = get().openedTaskSections.includes(schedule.section)
+      ? get().openedTaskSections
+      : [...get().openedTaskSections, schedule.section];
+
+    if (isStaged) {
+      const target = get().stagedTasks.find((t) => t.id === taskId);
+      if (!target) return;
+      const moveSet = new Set<string>([taskId]);
+      const queue = [taskId];
+      while (queue.length > 0) {
+        const curr = queue.shift()!;
+        for (const st of get().stagedTasks) {
+          if (st.parentId === curr && !moveSet.has(st.id)) {
+            moveSet.add(st.id);
+            queue.push(st.id);
+          }
+        }
+      }
+
+      const nextStagedTasks = get().stagedTasks.map((t) =>
+        moveSet.has(t.id)
+          ? {
+              ...t,
+              section: schedule.section,
+              dueDate: schedule.dueDate,
+              dueDateMillis: schedule.dueDateMillis,
+              dueTime: schedule.dueTime,
+              updatedAt: now,
+            }
+          : t
+      );
+      const patch = {
+        inboxItems: get().inboxItems,
+        buckets: get().buckets,
+        stagedTasks: nextStagedTasks,
+        stagedTaskMoves: get().stagedTaskMoves,
+        openedTaskSections: nextOpened,
+        expandedTaskSection: schedule.section,
+        updatedAt: now,
+      };
+      set({ ...patch, userCode });
+      persistSnapshot(userCode, patch);
+    } else {
+      const newMove: ManageTaskMove = {
+        taskId,
+        targetSection: schedule.section,
+        dueDate: schedule.dueDate,
+        dueDateMillis: schedule.dueDateMillis,
+        dueTime: schedule.dueTime,
+        updatedAt: now,
+      };
+      const nextMoves = [
+        ...get().stagedTaskMoves.filter((m) => m.taskId !== taskId),
+        newMove,
+      ];
+      const patch = {
+        inboxItems: get().inboxItems,
+        buckets: get().buckets,
+        stagedTasks: get().stagedTasks,
+        stagedTaskMoves: nextMoves,
+        openedTaskSections: nextOpened,
+        expandedTaskSection: schedule.section,
+        updatedAt: now,
+      };
+      set({ ...patch, userCode });
+      persistSnapshot(userCode, patch);
+    }
+  },
+
+  toggleExpandedTaskSection: (userCode, section) => {
+    const now = Date.now();
+    const nextExpanded = get().expandedTaskSection === section ? null : section;
+    const nextOpened = get().openedTaskSections.includes(section)
+      ? get().openedTaskSections
+      : [...get().openedTaskSections, section];
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: get().buckets,
+      stagedTasks: get().stagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: nextOpened,
+      expandedTaskSection: nextExpanded,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  updateStagedTask: (userCode, stagedTaskId, patchItem) => {
+    const now = Date.now();
+    const nextStagedTasks = get().stagedTasks.map((t) =>
+      t.id === stagedTaskId ? { ...t, ...patchItem, updatedAt: now } : t
+    );
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: get().openedTaskSections,
+      expandedTaskSection: get().expandedTaskSection,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  addSubtaskToStagedTask: (userCode, parentStagedTaskId, payload) => {
+    const trimmed = payload.title.trim();
+    if (!trimmed) return;
+    const now = Date.now();
+    const sub: ManageStagedTask = {
+      id: crypto.randomUUID(),
+      parentId: parentStagedTaskId,
+      title: trimmed,
+      notes: payload.notes || null,
+      priority: payload.priority || "LOW",
+      dueDate: payload.dueDate,
+      dueDateMillis: payload.dueDateMillis,
+      dueTime: payload.dueTime,
+      section: payload.section,
+      isCompleted: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextStagedTasks = [...get().stagedTasks, sub];
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: get().openedTaskSections,
+      expandedTaskSection: get().expandedTaskSection,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  returnStagedTaskToInbox: (userCode, stagedTaskId) => {
+    const target = get().stagedTasks.find((t) => t.id === stagedTaskId);
+    if (!target) return;
+    const now = Date.now();
+    const removeSet = new Set<string>([stagedTaskId]);
+    const queue = [stagedTaskId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const st of get().stagedTasks) {
+        if (st.parentId === curr && !removeSet.has(st.id)) {
+          removeSet.add(st.id);
+          queue.push(st.id);
+        }
+      }
+    }
+
+    const returned: ManageInboxItem[] = get()
+      .stagedTasks.filter((t) => removeSet.has(t.id))
+      .map((t, idx) => ({
+        id: t.id,
+        title: t.title,
+        notes: t.notes,
+        createdAt: t.createdAt,
+        updatedAt: now + idx,
+      }));
+    const existingInboxIds = new Set(get().inboxItems.map((i) => i.id));
+    const nextInbox = [
+      ...get().inboxItems,
+      ...returned.filter((r) => !existingInboxIds.has(r.id)),
+    ];
+    const nextStagedTasks = get().stagedTasks.filter((t) => !removeSet.has(t.id));
+
+    const patch = {
+      inboxItems: nextInbox,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: get().openedTaskSections,
+      expandedTaskSection: get().expandedTaskSection,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  deleteStagedTask: (userCode, stagedTaskId) => {
+    const now = Date.now();
+    const removeSet = new Set<string>([stagedTaskId]);
+    const queue = [stagedTaskId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const st of get().stagedTasks) {
+        if (st.parentId === curr && !removeSet.has(st.id)) {
+          removeSet.add(st.id);
+          queue.push(st.id);
+        }
+      }
+    }
+    const nextStagedTasks = get().stagedTasks.filter((t) => !removeSet.has(t.id));
+    const patch = {
+      inboxItems: get().inboxItems,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: get().stagedTaskMoves,
+      openedTaskSections: get().openedTaskSections,
+      expandedTaskSection: get().expandedTaskSection,
+      updatedAt: now,
+    };
+    set({ ...patch, userCode });
+    persistSnapshot(userCode, patch);
+  },
+
+  saveTaskSection: async (userCode, section) => {
+    if (activeTaskSectionLocks.has(section)) return false;
+    activeTaskSectionLocks.add(section);
+    set((state) => ({
+      savingTaskSections: state.savingTaskSections.includes(section)
+        ? state.savingTaskSections
+        : [...state.savingTaskSections, section],
+    }));
+
+    try {
+      const taskStore = useTaskStore.getState();
+      const now = Date.now();
+
+      // 1. Collect deduplicated staged tasks in this section
+      const sectionStaged = Array.from(
+        new Map(
+          get()
+            .stagedTasks.filter((t) => t.section === section)
+            .map((t) => [t.id, t])
+        ).values()
+      );
+      const sectionMoves = get().stagedTaskMoves.filter((m) => m.targetSection === section);
+
+      // 2. Batch-insert staged tasks wave-by-wave (parent first, then subtasks), reusing unused UUIDs
+      const existingIdsSet = new Set(taskStore.tasks.map((t) => t.id));
+      const stagedIdsSet = new Set(sectionStaged.map((s) => s.id));
+      const insertedMap = new Map<string, string>();
+      let nextPos = taskStore.tasks.length;
+      let remaining = [...sectionStaged];
+      let guard = 0;
+
+      while (remaining.length > 0 && guard < 15) {
+        guard += 1;
+        const ready: ManageStagedTask[] = [];
+        const notReady: ManageStagedTask[] = [];
+        for (const s of remaining) {
+          const parentReady =
+            s.parentId === null ||
+            (!stagedIdsSet.has(s.parentId) && existingIdsSet.has(s.parentId)) ||
+            insertedMap.has(s.parentId);
+          if (parentReady) ready.push(s);
+          else notReady.push(s);
+        }
+        if (ready.length === 0) break;
+
+        const waveTasks: Task[] = ready.map((s, idx) => {
+          const resolvedParentId =
+            s.parentId === null ? null : insertedMap.get(s.parentId) ?? s.parentId;
+          const newId = !existingIdsSet.has(s.id) ? s.id : crypto.randomUUID();
+          existingIdsSet.add(newId);
+          insertedMap.set(s.id, newId);
+          return {
+            id: newId,
+            title: s.title.trim() || s.title,
+            notes: s.notes || null,
+            priority: s.priority || "LOW",
+            dueDate: s.dueDate,
+            dueDateMillis: s.dueDateMillis,
+            dueTime: s.dueTime,
+            location: null,
+            attachmentName: null,
+            attachmentUri: null,
+            isCompleted: s.isCompleted,
+            section: determineTaskSection(s.dueDate, s.dueDateMillis, s.dueTime, now),
+            createdAt: s.createdAt || now + idx,
+            updatedAt: now + idx,
+            completedAt: s.isCompleted ? now : null,
+            alarmToneUri: null,
+            alarmToneTitle: "Default Alarm Tone",
+            repeatType: null,
+            repeatDays: null,
+            repeatDates: null,
+            parentId: resolvedParentId,
+            position: nextPos++,
+            latitude: null,
+            longitude: null,
+            locationRadius: 500,
+            snoozeUntilMillis: null,
+            userCode,
+          };
+        });
+
+        await taskStore.insertTasksBatch(userCode, waveTasks);
+        remaining = notReady;
+      }
+
+      // 3. Apply staged existing-task moves targeting this section
+      if (sectionMoves.length > 0) {
+        await useTaskStore.getState().batchUpdateTasksSchedule(
+          userCode,
+          sectionMoves.map((m) => ({
+            id: m.taskId,
+            dueDate: m.dueDate,
+            dueDateMillis: m.dueDateMillis,
+            dueTime: m.dueTime,
+            section: determineTaskSection(m.dueDate, m.dueDateMillis, m.dueTime, now),
+          }))
+        );
+      }
+
+      // 4. Close section and flush manage_state immediately
+      const nextStagedTasks = get().stagedTasks.filter((t) => t.section !== section);
+      const nextMoves = get().stagedTaskMoves.filter((m) => m.targetSection !== section);
+      const nextOpened = get().openedTaskSections.filter((s) => s !== section);
+      const nextExpanded =
+        get().expandedTaskSection === section ? (nextOpened[0] ?? null) : get().expandedTaskSection;
+
+      const snapshot = {
+        inboxItems: get().inboxItems,
+        buckets: get().buckets,
+        stagedTasks: nextStagedTasks,
+        stagedTaskMoves: nextMoves,
+        openedTaskSections: nextOpened,
+        expandedTaskSection: nextExpanded,
+        updatedAt: Date.now(),
+      };
+      set({ ...snapshot, userCode });
+      await persistSnapshotNow(userCode, snapshot);
+      return true;
+    } finally {
+      activeTaskSectionLocks.delete(section);
+      set((state) => ({
+        savingTaskSections: state.savingTaskSections.filter((s) => s !== section),
+      }));
+    }
+  },
+
+  discardTaskSection: async (userCode, section) => {
+    if (activeTaskSectionLocks.has(section)) return;
+    const now = Date.now();
+    const sectionStaged = get().stagedTasks.filter((t) => t.section === section);
+    const returned: ManageInboxItem[] = sectionStaged
+      .filter((t) => t.parentId === null || !sectionStaged.some((p) => p.id === t.parentId))
+      .map((t, idx) => ({
+        id: t.id,
+        title: t.title,
+        notes: t.notes,
+        createdAt: t.createdAt,
+        updatedAt: now + idx,
+      }));
+
+    const existingInboxIds = new Set(get().inboxItems.map((i) => i.id));
+    const nextInbox = [
+      ...get().inboxItems,
+      ...returned.filter((r) => !existingInboxIds.has(r.id)),
+    ];
+    const nextStagedTasks = get().stagedTasks.filter((t) => t.section !== section);
+    const nextMoves = get().stagedTaskMoves.filter((m) => m.targetSection !== section);
+    const nextOpened = get().openedTaskSections.filter((s) => s !== section);
+    const nextExpanded =
+      get().expandedTaskSection === section ? (nextOpened[0] ?? null) : get().expandedTaskSection;
+
+    const snapshot = {
+      inboxItems: nextInbox,
+      buckets: get().buckets,
+      stagedTasks: nextStagedTasks,
+      stagedTaskMoves: nextMoves,
+      openedTaskSections: nextOpened,
+      expandedTaskSection: nextExpanded,
+      updatedAt: now,
+    };
     set({ ...snapshot, userCode });
     await persistSnapshotNow(userCode, snapshot);
   },

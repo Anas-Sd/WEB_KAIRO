@@ -47,6 +47,17 @@ interface TaskStoreState {
   fetchTasks: (userCode: string, force?: boolean) => Promise<void>;
   subscribeRealtime: (userCode: string) => () => void;
   createTask: (userCode: string, payload: Partial<Task>) => Promise<Task | null>;
+  insertTasksBatch: (userCode: string, batchTasks: Task[]) => Promise<void>;
+  batchUpdateTasksSchedule: (
+    userCode: string,
+    updates: {
+      id: string;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+      section: Task["section"];
+    }[]
+  ) => Promise<void>;
   updateTask: (userCode: string, taskId: string, patch: Partial<Task>) => Promise<void>;
   toggleTaskCompletion: (userCode: string, taskId: string) => Promise<void>;
   deleteTask: (userCode: string, taskId: string, cascade: boolean) => Promise<void>;
@@ -427,6 +438,68 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     } catch (e) {
       console.error("Error creating task:", e);
       return newTask;
+    }
+  },
+
+  insertTasksBatch: async (userCode: string, batchTasks: Task[]) => {
+    if (batchTasks.length === 0) return;
+    const existingIds = new Set(get().tasks.map((t) => t.id));
+    const uniqueToInsert = batchTasks.filter((t) => {
+      if (existingIds.has(t.id)) return false;
+      existingIds.add(t.id);
+      return true;
+    });
+    if (uniqueToInsert.length === 0) return;
+
+    set((state) => ({ tasks: [...uniqueToInsert, ...state.tasks] }));
+    const dtos = uniqueToInsert.map((t) => taskToDto(t, userCode));
+    const { error } = await supabase.from("tasks").insert(dtos);
+    if (error) {
+      console.error("Failed to batch insert tasks:", error);
+    }
+  },
+
+  batchUpdateTasksSchedule: async (
+    userCode: string,
+    updates: {
+      id: string;
+      dueDate: string;
+      dueDateMillis: number | null;
+      dueTime: string | null;
+      section: Task["section"];
+    }[]
+  ) => {
+    if (updates.length === 0) return;
+    const now = Date.now();
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    const touched: Task[] = [];
+
+    set((state) => ({
+      tasks: state.tasks.map((t) => {
+        const u = updateMap.get(t.id);
+        if (!u) return t;
+        const reopened = t.isCompleted;
+        const next: Task = {
+          ...t,
+          dueDate: u.dueDate,
+          dueDateMillis: u.dueDateMillis,
+          dueTime: u.dueTime,
+          section: u.section,
+          isCompleted: reopened ? false : t.isCompleted,
+          completedAt: reopened ? null : t.completedAt,
+          updatedAt: now,
+        };
+        touched.push(next);
+        return next;
+      }),
+    }));
+
+    if (touched.length > 0) {
+      await Promise.all(
+        touched.map((t) =>
+          supabase.from("tasks").update(taskToDto(t, userCode)).eq("id", t.id)
+        )
+      );
     }
   },
 

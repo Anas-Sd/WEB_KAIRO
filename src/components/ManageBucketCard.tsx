@@ -42,11 +42,12 @@ interface ManageBucketCardProps {
   allListItems: ListItem[];
   hasSelectedInboxChip: boolean;
   selectedInboxTitle?: string;
-  dragPayloadType: "inbox" | "staged" | "row" | null;
+  dragPayloadType: "inbox" | "staged" | "row" | "manage_task" | null;
   isSaving?: boolean;
   onTapDropHere: () => void;
   onDropInboxItem: (inboxId: string, insertIndex?: number) => void;
   onDropStagedFromOtherBucket: (stagedId: string, fromBucketId: string, insertIndex?: number) => void;
+  onDropStagedTaskFromTasksZone?: (stagedTaskId: string, insertIndex?: number) => void;
   onReorderRows: (orderedIds: string[]) => void;
   onSaveBucket: (existingDirectChildren: ListItem[]) => void;
   onDiscardBucket: () => void;
@@ -74,6 +75,7 @@ export function ManageBucketCard({
   onTapDropHere,
   onDropInboxItem,
   onDropStagedFromOtherBucket,
+  onDropStagedTaskFromTasksZone,
   onReorderRows,
   onSaveBucket,
   onDiscardBucket,
@@ -213,12 +215,15 @@ export function ManageBucketCard({
     if (!payloadRaw) return;
     try {
       const payload = JSON.parse(payloadRaw) as {
-        kind: "inbox" | "staged";
+        kind: "inbox" | "staged" | "manage_task";
         id: string;
         bucketId?: string;
+        isStaged?: boolean;
       };
       if (payload.kind === "inbox") {
         onDropInboxItem(payload.id, insertIndex);
+      } else if (payload.kind === "manage_task" && payload.isStaged) {
+        onDropStagedTaskFromTasksZone?.(payload.id, insertIndex);
       } else if (payload.kind === "staged" && payload.bucketId) {
         if (payload.bucketId === bucket.bucketId) {
           // Reorder inside same bucket
