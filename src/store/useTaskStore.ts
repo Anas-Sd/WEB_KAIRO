@@ -1,15 +1,15 @@
 import { create } from "zustand";
 import { Task, TaskDto, TaskSection, Priority, RepeatType, ToneOption } from "@/types";
 import { supabase } from "@/lib/supabase";
-import { startOfDay } from "date-fns";
+import { startOfDay, addDays } from "date-fns";
 import {
   formatDisplayDate,
   parseDueDateMillis,
   calculateNextRepeatDueDate,
+  calculateRolloverDueDate,
   categorizeTask,
   determineTaskSection,
   isDateMatchingRecurrence,
-  calculateTriggerMillis,
 } from "@/lib/dateUtils";
 
 interface FilterCriteria {
@@ -901,13 +901,20 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
   reactivateForToday: async (userCode: string, taskId: string) => {
     const today = formatDisplayDate(null, Date.now());
+    const todayStart = startOfDay(new Date()).getTime();
     const snapshotPrefix = `snapshot_${taskId}_`;
     const all = get().tasks;
-    const snapshotsToRemove = all.filter((t) => t.id.startsWith(snapshotPrefix));
+    // Only remove today's completed snapshot so historical recurrence records remain intact
+    const snapshotsToRemove = all.filter((t) => {
+      if (!t.id.startsWith(snapshotPrefix)) return false;
+      const dMs = t.dueDateMillis || parseDueDateMillis(t.dueDate, t.createdAt);
+      return dMs >= todayStart;
+    });
+    const removeIds = new Set(snapshotsToRemove.map((s) => s.id));
 
     set((state) => ({
       tasks: state.tasks
-        .filter((t) => !t.id.startsWith(snapshotPrefix))
+        .filter((t) => !removeIds.has(t.id))
         .map((t) =>
           t.id === taskId
             ? {
@@ -942,76 +949,122 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     if (!userCode) return;
     const all = get().tasks;
     const now = Date.now();
-    const todayStart = startOfDay(new Date()).getTime();
+    const todayStart = startOfDay(new Date(now)).getTime();
+    const minAllowedDayStart = startOfDay(addDays(new Date(todayStart), -365)).getTime();
 
-    const overdueRecurring = all.filter((t) => {
-      if (t.isCompleted || t.id.startsWith("snapshot_") || !t.repeatType || t.repeatType === "NONE") {
-        return false;
-      }
-      const dateMillis = t.dueDateMillis || parseDueDateMillis(t.dueDate);
-      // Only process tasks whose stored dueDate is strictly before today (past calendar day).
-      // Same-day tasks (even if alarm time just passed) should NOT be rolled over or snapshotted
-      // during the same calendar day — they remain visible in TODAY section until end of day.
-      return dateMillis < todayStart;
-    });
+    const activeRecurring = all.filter(
+      (t) =>
+        !t.isCompleted &&
+        !t.id.startsWith("snapshot_") &&
+        !!t.repeatType &&
+        t.repeatType !== "NONE"
+    );
 
-    if (overdueRecurring.length === 0) return;
+    if (activeRecurring.length === 0) return;
 
     const newSnapshots: Task[] = [];
     const updatedMasters: Task[] = [];
 
-    for (const target of overdueRecurring) {
-      const pastMillis = target.dueDateMillis || parseDueDateMillis(target.dueDate);
-      const isDayMatching = isDateMatchingRecurrence(new Date(pastMillis), target.repeatType, target.repeatDays, target.repeatDates);
-      const pastTrigger = calculateTriggerMillis(target.dueDate, target.dueTime, target.dueDateMillis);
-      const snapshotId = `snapshot_${target.id}_${pastMillis}`;
+    for (const target of activeRecurring) {
+      const prefix = `snapshot_${target.id}_`;
+      const existingSnaps = all.filter((s) => s.id.startsWith(prefix));
+      const existingDays = new Set<number>();
+      let earliestSnapDay: number | null = null;
+      let doneToday = false;
 
-      // Only snapshot as MISSED if it was a real scheduled day that is strictly in the past (before today start).
-      // Never snapshot same-day occurrences — a 23:50 task that just passed at 23:51 today is not "missed" yet.
-      if (isDayMatching && pastMillis < todayStart) {
-        if (!all.some((t) => t.id === snapshotId) && !newSnapshots.some((t) => t.id === snapshotId)) {
-          const missedSnapshot: Task = {
-            ...target,
-            id: snapshotId,
-            isCompleted: false,
-            completedAt: null,
-            dueDate: target.dueDate.toLowerCase().includes("snoozed")
-              ? formatDisplayDate(null, pastMillis)
-              : target.dueDate,
-            section: "COMPLETED",
-            repeatType: null,
-            notes: target.notes ? `[MISSED] ${target.notes}` : "[MISSED]",
-            updatedAt: now,
-          };
-          newSnapshots.push(missedSnapshot);
+      for (const s of existingSnaps) {
+        const sDay = startOfDay(
+          new Date(s.dueDateMillis || parseDueDateMillis(s.dueDate, s.createdAt))
+        ).getTime();
+        existingDays.add(sDay);
+        if (earliestSnapDay === null || sDay < earliestSnapDay) {
+          earliestSnapDay = sDay;
+        }
+        if (s.isCompleted && sDay === todayStart) {
+          doneToday = true;
         }
       }
 
-      // Advance active target task to its NEXT recurring occurrence (NOT today!)
-      const nextOccurrence = calculateNextRepeatDueDate(
-        target.dueDateMillis,
-        target.dueDate,
-        target.repeatType,
-        target.repeatDays,
-        target.repeatDates,
-        target.dueTime
-      );
+      const masterRawMillis = target.dueDateMillis || parseDueDateMillis(target.dueDate);
+      const masterDayStart = startOfDay(new Date(masterRawMillis)).getTime();
 
-      if (!nextOccurrence) continue;
+      // Determine past window strictly before todayStart (and before current master schedule if >= todayStart).
+      // Backfills missed overdue days AND repairs historical gaps between existing snapshots without skipping days.
+      const rawScanStart =
+        earliestSnapDay !== null ? Math.min(earliestSnapDay, masterDayStart) : masterDayStart;
+      const scanStart = Math.max(rawScanStart, minAllowedDayStart);
+      const scanEndExclusive =
+        masterDayStart < todayStart ? todayStart : Math.min(masterDayStart, todayStart);
 
-      const rolledOver: Task = {
-        ...target,
-        dueDate: nextOccurrence.nextDueDate,
-        dueDateMillis: nextOccurrence.nextDueDateMillis,
-        section: "UPCOMING",
-        snoozeUntilMillis: null,
-        isCompleted: false,
-        completedAt: null,
-        updatedAt: now,
-      };
-      rolledOver.section = determineTaskSection(rolledOver.dueDate, rolledOver.dueDateMillis, rolledOver.dueTime, now);
-      updatedMasters.push(rolledOver);
+      if (scanStart < scanEndExclusive) {
+        let cursorDate = new Date(scanStart);
+        let safety = 0;
+        while (cursorDate.getTime() < scanEndExclusive && safety < 366) {
+          const dayStart = startOfDay(cursorDate).getTime();
+          if (
+            dayStart < scanEndExclusive &&
+            isDateMatchingRecurrence(cursorDate, target.repeatType, target.repeatDays, target.repeatDates) &&
+            !existingDays.has(dayStart)
+          ) {
+            const snapshotId = `snapshot_${target.id}_${dayStart}`;
+            if (
+              !all.some((t) => t.id === snapshotId) &&
+              !newSnapshots.some((t) => t.id === snapshotId)
+            ) {
+              const missedSnapshot: Task = {
+                ...target,
+                id: snapshotId,
+                isCompleted: false,
+                completedAt: null,
+                dueDate: formatDisplayDate(null, dayStart),
+                dueDateMillis: dayStart,
+                section: "COMPLETED",
+                repeatType: null,
+                notes: target.notes ? `[MISSED] ${target.notes}` : "[MISSED]",
+                updatedAt: now,
+              };
+              newSnapshots.push(missedSnapshot);
+              existingDays.add(dayStart);
+            }
+          }
+          cursorDate = addDays(cursorDate, 1);
+          safety++;
+        }
+      }
+
+      // Advance overdue master task to the first matching occurrence >= todayStart (lands on TODAY, never skips Today!)
+      if (masterDayStart < todayStart) {
+        const rollover = calculateRolloverDueDate(
+          target.repeatType,
+          target.repeatDays,
+          target.repeatDates,
+          doneToday,
+          now
+        );
+
+        if (rollover) {
+          const rolledOver: Task = {
+            ...target,
+            dueDate: rollover.nextDueDate,
+            dueDateMillis: rollover.nextDueDateMillis,
+            section: "UPCOMING",
+            snoozeUntilMillis: null,
+            isCompleted: false,
+            completedAt: null,
+            updatedAt: now,
+          };
+          rolledOver.section = determineTaskSection(
+            rolledOver.dueDate,
+            rolledOver.dueDateMillis,
+            rolledOver.dueTime,
+            now
+          );
+          updatedMasters.push(rolledOver);
+        }
+      }
     }
+
+    if (newSnapshots.length === 0 && updatedMasters.length === 0) return;
 
     const masterMap = new Map(updatedMasters.map((m) => [m.id, m]));
     const updatedAll = all.map((t) => masterMap.get(t.id) || t);
@@ -1019,8 +1072,13 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
     set({ tasks: updatedAll });
 
-    for (const snap of newSnapshots) {
-      await supabase.from("tasks").insert(taskToDto(snap, userCode));
+    if (newSnapshots.length > 0) {
+      await supabase
+        .from("tasks")
+        .upsert(
+          newSnapshots.map((snap) => taskToDto(snap, userCode)),
+          { onConflict: "id", ignoreDuplicates: true }
+        );
     }
     for (const m of updatedMasters) {
       await supabase.from("tasks").update(taskToDto(m, userCode)).eq("id", m.id);

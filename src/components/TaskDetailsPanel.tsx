@@ -20,7 +20,7 @@ import {
   ImagePlus,
 } from "lucide-react";
 import { Task } from "@/types";
-import { formatRemainingTime, calculateTriggerMillis, formatDisplayDate, calculateNextRepeatDueDate } from "@/lib/dateUtils";
+import { formatRemainingTime, getTaskAlarmTargetMillis, formatDisplayDate, calculateNextRepeatDueDate } from "@/lib/dateUtils";
 import { useTaskStore } from "@/store/useTaskStore";
 import { useAuthStore } from "@/store/useAuthStore";
 
@@ -76,7 +76,7 @@ export function TaskDetailsPanel({
   const images = task.images || [];
 
   const now = Date.now();
-  const triggerMillis = calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis);
+  const triggerMillis = getTaskAlarmTargetMillis(task, now);
   const alarmCountdown = triggerMillis ? formatRemainingTime(triggerMillis, now) : null;
   const snoozeCountdown = task.snoozeUntilMillis
     ? formatRemainingTime(task.snoozeUntilMillis, now)
