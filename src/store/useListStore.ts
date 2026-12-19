@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { TaskList, TaskListDto, ListItem, ListItemDto } from "@/types";
+import { TaskList, TaskListDto, ListItem, ListItemDto, SublistStyle } from "@/types";
 import { supabase } from "@/lib/supabase";
 
 interface ListStoreState {
@@ -116,7 +116,8 @@ interface ListStoreState {
     itemId: string,
     updatedTitle: string,
     updatedIconName: string,
-    subtaskTitles: string[]
+    subtaskTitles: string[],
+    sublistStyle?: SublistStyle
   ) => Promise<void>;
   reorderItems: (userCode: string, reorderedItems: ListItem[]) => Promise<void>;
 
@@ -160,46 +161,74 @@ function listDomainToDto(list: TaskList): TaskListDto {
 }
 
 const IMAGES_MARKER = "\n__IMAGES__:";
+const STYLE_INLINE_TOKEN = "__SUBLIST_STYLE__:INLINE";
+const STYLE_MARKER = `\n${STYLE_INLINE_TOKEN}`;
 
-function parseNotesAndImages(rawNotes: string | null | undefined): { notes: string | null; images: string[] } {
-  if (!rawNotes) return { notes: null, images: [] };
-  const idx = rawNotes.indexOf(IMAGES_MARKER);
-  if (idx !== -1) {
-    const cleanNotes = rawNotes.slice(0, idx).trim() || null;
-    const jsonStr = rawNotes.slice(idx + IMAGES_MARKER.length).trim();
-    let images: string[] = [];
+function parseItemMetadata(rawNotes: string | null | undefined): {
+  notes: string | null;
+  images: string[];
+  sublistStyle: SublistStyle;
+} {
+  if (!rawNotes) return { notes: null, images: [], sublistStyle: "PAGE" };
+
+  let working = rawNotes;
+  let images: string[] = [];
+
+  const imgIdx = working.indexOf(IMAGES_MARKER);
+  if (imgIdx !== -1) {
+    const jsonStr = working.slice(imgIdx + IMAGES_MARKER.length).trim();
+    working = working.slice(0, imgIdx);
     try {
       const parsed = JSON.parse(jsonStr);
       if (Array.isArray(parsed)) {
         images = parsed.filter((x) => typeof x === "string");
       }
     } catch {}
-    return { notes: cleanNotes, images };
-  }
-  if (rawNotes.startsWith("__IMAGES__:")) {
-    const jsonStr = rawNotes.slice("__IMAGES__:".length).trim();
-    let images: string[] = [];
+  } else if (working.startsWith("__IMAGES__:")) {
+    const jsonStr = working.slice("__IMAGES__:".length).trim();
+    working = "";
     try {
       const parsed = JSON.parse(jsonStr);
       if (Array.isArray(parsed)) {
         images = parsed.filter((x) => typeof x === "string");
       }
     } catch {}
-    return { notes: null, images };
   }
-  return { notes: rawNotes, images: [] };
+
+  let sublistStyle: SublistStyle = "PAGE";
+  const styleIdx = working.indexOf(STYLE_MARKER);
+  if (styleIdx !== -1) {
+    sublistStyle = "INLINE";
+    working = (working.slice(0, styleIdx) + working.slice(styleIdx + STYLE_MARKER.length)).trim();
+  } else if (working.trim() === STYLE_INLINE_TOKEN) {
+    sublistStyle = "INLINE";
+    working = "";
+  } else if (working.includes(STYLE_INLINE_TOKEN)) {
+    sublistStyle = "INLINE";
+    working = working.replace(STYLE_INLINE_TOKEN, "").trim();
+  }
+
+  const cleanNotes = working.trim() || null;
+  return { notes: cleanNotes, images, sublistStyle };
 }
 
-function serializeNotesAndImages(notes: string | null | undefined, images?: string[] | null): string | null {
-  const cleanNotes = notes ? notes.trim() : "";
-  if (!images || images.length === 0) {
-    return cleanNotes || null;
+function serializeItemMetadata(
+  notes: string | null | undefined,
+  images?: string[] | null,
+  sublistStyle?: SublistStyle | null
+): string | null {
+  let out = notes ? notes.trim() : "";
+  if (sublistStyle === "INLINE") {
+    out = out ? `${out}${STYLE_MARKER}` : STYLE_INLINE_TOKEN;
   }
-  return (cleanNotes ? cleanNotes + IMAGES_MARKER : "__IMAGES__:") + JSON.stringify(images);
+  if (!images || images.length === 0) {
+    return out || null;
+  }
+  return (out ? out + IMAGES_MARKER : "__IMAGES__:") + JSON.stringify(images);
 }
 
 function dtoItemToDomain(dto: ListItemDto): ListItem {
-  const { notes, images } = parseNotesAndImages(dto.notes);
+  const { notes, images, sublistStyle } = parseItemMetadata(dto.notes);
   return {
     id: dto.id,
     userCode: dto.user_code,
@@ -207,6 +236,7 @@ function dtoItemToDomain(dto: ListItemDto): ListItem {
     parentId: dto.parent_id ?? null,
     title: dto.title,
     iconName: dto.icon_name || "list",
+    sublistStyle,
     notes: notes,
     targetDate: dto.target_date ?? null,
     targetDateMillis: dto.target_date_millis ?? null,
@@ -227,7 +257,7 @@ function itemDomainToDto(item: ListItem): ListItemDto {
     parent_id: item.parentId,
     title: item.title,
     icon_name: item.iconName,
-    notes: serializeNotesAndImages(item.notes, item.images),
+    notes: serializeItemMetadata(item.notes, item.images, item.sublistStyle),
     target_date: item.targetDate,
     target_date_millis: item.targetDateMillis,
     is_completed: item.isCompleted,
@@ -1428,17 +1458,20 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     itemId: string,
     updatedTitle: string,
     updatedIconName: string,
-    subtaskTitles: string[]
+    subtaskTitles: string[],
+    sublistStyle?: SublistStyle
   ) => {
     const all = get().items;
     const target = all.find((i) => i.id === itemId);
     if (!target) return;
 
     const now = Date.now();
+    const resolvedStyle: SublistStyle = sublistStyle ?? target.sublistStyle ?? "PAGE";
     const updatedItem: ListItem = {
       ...target,
       title: updatedTitle.trim(),
       iconName: updatedIconName,
+      sublistStyle: resolvedStyle,
       updatedAt: now,
     };
 
@@ -1455,6 +1488,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         parentId: itemId,
         title,
         iconName: "list",
+        sublistStyle: "PAGE",
         notes: null,
         targetDate: null,
         targetDateMillis: null,
@@ -1477,6 +1511,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .update({
         title: updatedItem.title,
         icon_name: updatedItem.iconName,
+        notes: serializeItemMetadata(updatedItem.notes, updatedItem.images, updatedItem.sublistStyle),
         updated_at: now,
       })
       .eq("id", itemId);

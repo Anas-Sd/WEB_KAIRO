@@ -45,6 +45,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { CreateEditListDialog } from "@/components/CreateEditListDialog";
 import { ListItemRow } from "@/components/ListItemTree";
 import { SortableListItemRow } from "@/components/SortableListItemRow";
+import { InlineSublistBranch } from "@/components/InlineSublistBranch";
 import { FloatingActionButton } from "@/components/FloatingActionButton";
 import { SelectionActionBar } from "@/components/SelectionActionBar";
 import { renderListIcon } from "@/components/ListIconPicker";
@@ -63,7 +64,7 @@ import { Lock } from "lucide-react";
 
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
-import { TaskList, ListItem } from "@/types";
+import { TaskList, ListItem, SublistStyle } from "@/types";
 
 // Sortable List Card Wrapper for drag-and-drop reordering
 function SortableListCard(props: React.ComponentProps<typeof ListCard>) {
@@ -292,6 +293,8 @@ export default function ListsPage() {
   const [itemBreadcrumbs, setItemBreadcrumbs] = useState<ListItem[]>([]);
   const pendingBreadcrumbsRef = React.useRef<ListItem[] | null>(null);
   const currentParent = itemBreadcrumbs[itemBreadcrumbs.length - 1] || null;
+  const [expandedInlineIds, setExpandedInlineIds] = useState<Set<string>>(new Set());
+  const [expandedInlineCompletedIds, setExpandedInlineCompletedIds] = useState<Set<string>>(new Set());
 
   // Clear breadcrumbs when switching or exiting lists (unless navigation specifically set pending breadcrumbs)
   useEffect(() => {
@@ -301,6 +304,8 @@ export default function ListsPage() {
     } else {
       setItemBreadcrumbs([]);
     }
+    setExpandedInlineIds(new Set());
+    setExpandedInlineCompletedIds(new Set());
     if (!selectedListId) {
       setItemForDetails(null);
       setListForDetails(null);
@@ -525,13 +530,50 @@ export default function ListsPage() {
     () => (selectedListId || !searchQuery.trim() ? [] : matchingGlobalItems.map((i) => i.id)),
     [selectedListId, searchQuery, matchingGlobalItems]
   );
-  const visibleDetailItemIds = useMemo(
-    () =>
-      !selectedListId || (currentList && isListLocked(currentList.id))
-        ? []
-        : [...scopedActiveItems, ...scopedCompletedItems].map((i) => i.id),
-    [selectedListId, currentList, isListLocked, scopedActiveItems, scopedCompletedItems]
-  );
+  const visibleDetailItemIds = useMemo(() => {
+    if (!selectedListId || (currentList && isListLocked(currentList.id))) return [];
+    const base = [...scopedActiveItems, ...scopedCompletedItems];
+    if (itemSearchQuery.trim()) return base.map((i) => i.id);
+
+    const childrenByParent = new Map<string, ListItem[]>();
+    for (const it of currentListItems) {
+      if (it.parentId) {
+        const arr = childrenByParent.get(it.parentId) || [];
+        arr.push(it);
+        childrenByParent.set(it.parentId, arr);
+      }
+    }
+
+    const ids: string[] = [];
+    const visited = new Set<string>();
+    const collect = (list: ListItem[]) => {
+      for (const it of list) {
+        if (visited.has(it.id)) continue;
+        visited.add(it.id);
+        ids.push(it.id);
+        if ((it.sublistStyle || "PAGE") === "INLINE" && expandedInlineIds.has(it.id)) {
+          const direct = childrenByParent.get(it.id) || [];
+          const active = direct.filter((c) => !c.isCompleted);
+          const completed = expandedInlineCompletedIds.has(it.id)
+            ? direct.filter((c) => c.isCompleted)
+            : [];
+          collect([...active, ...completed]);
+        }
+      }
+    };
+    collect(base);
+    return ids;
+  }, [
+    selectedListId,
+    currentList,
+    isListLocked,
+    scopedActiveItems,
+    scopedCompletedItems,
+    itemSearchQuery,
+    currentListItems,
+    expandedInlineIds,
+    expandedInlineCompletedIds,
+  ]);
 
   useEffect(() => {
     if (!isSelectionMode) return;
@@ -548,6 +590,98 @@ export default function ListsPage() {
     visibleDetailItemIds,
     pruneSelection,
   ]);
+
+  const toggleInlineExpand = useCallback((itemId: string) => {
+    setExpandedInlineIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }, []);
+
+  const toggleInlineCompleted = useCallback((parentId: string) => {
+    setExpandedInlineCompletedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(parentId)) next.delete(parentId);
+      else next.add(parentId);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSublistStyle = useCallback(
+    async (item: ListItem) => {
+      const nextStyle: SublistStyle =
+        (item.sublistStyle || "PAGE") === "INLINE" ? "PAGE" : "INLINE";
+      await updateItem(userCode, item.id, { sublistStyle: nextStyle });
+      if (nextStyle === "INLINE") {
+        setExpandedInlineIds((prev) => {
+          const next = new Set(prev);
+          next.add(item.id);
+          return next;
+        });
+      }
+    },
+    [updateItem, userCode]
+  );
+
+  const renderInlineChildren = useCallback(
+    (parentItem: ListItem) => (
+      <InlineSublistBranch
+        parentItem={parentItem}
+        allListItems={currentListItems}
+        subtaskStatsMap={subtaskStatsMap}
+        isSelectionMode={isSelectionMode}
+        selectedItemIds={selectedItemIds}
+        expandedInlineIds={expandedInlineIds}
+        expandedInlineCompletedIds={expandedInlineCompletedIds}
+        onToggleInlineExpand={toggleInlineExpand}
+        onToggleInlineCompleted={toggleInlineCompleted}
+        onToggleSublistStyle={handleToggleSublistStyle}
+        onToggleSelect={toggleSelectItem}
+        onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
+        onQuickAdd={async (parentId, title) => {
+          if (selectedListId) {
+            await createItem(userCode, selectedListId, title, parentId);
+          }
+        }}
+        onReorderSiblings={async (reordered) => {
+          await reorderItems(userCode, reordered);
+        }}
+        onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
+        onShowDetails={setItemForDetails}
+        onEditItem={setItemToEdit}
+        onAddSubtasks={(parent) => {
+          const subCount = subtaskStatsMap.get(parent.id)?.total || 0;
+          if (subCount === 0) {
+            setLeafItemForAddSubtasks(parent);
+          } else {
+            setParentForSubtasks(parent);
+            setAddMultipleOpen(true);
+          }
+        }}
+        onAdjustParent={setItemForAdjustParent}
+        onDeleteItem={setItemToDelete}
+      />
+    ),
+    [
+      currentListItems,
+      subtaskStatsMap,
+      isSelectionMode,
+      selectedItemIds,
+      expandedInlineIds,
+      expandedInlineCompletedIds,
+      toggleInlineExpand,
+      toggleInlineCompleted,
+      handleToggleSublistStyle,
+      toggleSelectItem,
+      toggleItemCompletion,
+      userCode,
+      selectedListId,
+      createItem,
+      reorderItems,
+    ]
+  );
 
   const handleQuickAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1408,6 +1542,10 @@ export default function ListsPage() {
                                 isSelectionMode={isSelectionMode}
                                 isSelected={selectedItemIds.has(item.id)}
                                 onToggleSelect={() => toggleSelectItem(item.id)}
+                                expandedInlineIds={expandedInlineIds}
+                                onToggleInlineExpand={toggleInlineExpand}
+                                onToggleSublistStyle={handleToggleSublistStyle}
+                                renderInlineChildren={renderInlineChildren}
                                 onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
                                 onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
                                 onShowDetails={setItemForDetails}
@@ -1470,6 +1608,10 @@ export default function ListsPage() {
                                 isSelectionMode={isSelectionMode}
                                 isSelected={selectedItemIds.has(item.id)}
                                 onToggleSelect={() => toggleSelectItem(item.id)}
+                                expandedInlineIds={expandedInlineIds}
+                                onToggleInlineExpand={toggleInlineExpand}
+                                onToggleSublistStyle={handleToggleSublistStyle}
+                                renderInlineChildren={renderInlineChildren}
                                 onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
                                 onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
                                 onShowDetails={setItemForDetails}
@@ -1564,7 +1706,15 @@ export default function ListsPage() {
             hasSubtasks={itemToEdit ? items.some((i) => i.parentId === itemToEdit.id) : false}
             onSave={async (patch) => {
               if (itemToEdit) {
-                await updateItem(userCode, itemToEdit.id, patch);
+                const editedId = itemToEdit.id;
+                await updateItem(userCode, editedId, patch);
+                if (patch.sublistStyle === "INLINE") {
+                  setExpandedInlineIds((prev) => {
+                    const next = new Set(prev);
+                    next.add(editedId);
+                    return next;
+                  });
+                }
               }
             }}
           />
@@ -1661,15 +1811,24 @@ export default function ListsPage() {
             open={!!leafItemForAddSubtasks}
             onOpenChange={(open) => !open && setLeafItemForAddSubtasks(null)}
             leafItem={leafItemForAddSubtasks}
-            onConfirm={async (updatedTitle, updatedIconName, subtasks) => {
+            onConfirm={async (updatedTitle, updatedIconName, subtasks, sublistStyle) => {
               if (leafItemForAddSubtasks) {
+                const targetId = leafItemForAddSubtasks.id;
                 await convertLeafToParentWithSubtasks(
                   userCode,
-                  leafItemForAddSubtasks.id,
+                  targetId,
                   updatedTitle,
                   updatedIconName,
-                  subtasks
+                  subtasks,
+                  sublistStyle
                 );
+                if (sublistStyle === "INLINE") {
+                  setExpandedInlineIds((prev) => {
+                    const next = new Set(prev);
+                    next.add(targetId);
+                    return next;
+                  });
+                }
                 setLeafItemForAddSubtasks(null);
               }
             }}

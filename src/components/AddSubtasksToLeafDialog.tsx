@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, Plus, Layers, Laptop, Check } from "lucide-react";
-import { ListItem } from "@/types";
+import { X, Plus, Layers, Laptop, Check, ListTree, PanelRight } from "lucide-react";
+import { ListItem, SublistStyle } from "@/types";
 import { renderListIcon, ListIconPicker } from "./ListIconPicker";
 
 interface AddSubtasksToLeafDialogProps {
@@ -13,7 +13,8 @@ interface AddSubtasksToLeafDialogProps {
   onConfirm: (
     updatedTitle: string,
     updatedIconName: string,
-    subtasks: string[]
+    subtasks: string[],
+    sublistStyle: SublistStyle
   ) => Promise<void>;
 }
 
@@ -26,6 +27,7 @@ export function AddSubtasksToLeafDialog({
 }: AddSubtasksToLeafDialogProps) {
   const [title, setTitle] = useState("");
   const [selectedIcon, setSelectedIcon] = useState("laptop");
+  const [sublistStyle, setSublistStyle] = useState<SublistStyle>("PAGE");
   const [subtaskInput, setSubtaskInput] = useState("");
   const [subtaskList, setSubtaskList] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
@@ -46,6 +48,7 @@ export function AddSubtasksToLeafDialog({
             ? leafItem.iconName
             : "💻"
         );
+        setSublistStyle(leafItem.sublistStyle || "PAGE");
         setSubtaskInput("");
         setSubtaskList([]);
       }
@@ -100,7 +103,7 @@ export function AddSubtasksToLeafDialog({
 
     setIsSaving(true);
     try {
-      await onConfirm(finalTitle, selectedIcon, finalSubtasks);
+      await onConfirm(finalTitle, selectedIcon, finalSubtasks, sublistStyle);
       onOpenChange(false);
     } finally {
       setIsSaving(false);
@@ -163,6 +166,49 @@ export function AddSubtasksToLeafDialog({
                   selectedIcon={selectedIcon}
                   onSelectIcon={setSelectedIcon}
                 />
+              </div>
+            </div>
+
+            {/* Sublist Style Selector */}
+            <div>
+              <label className="text-xs font-semibold text-[#918EA2] block mb-2 uppercase tracking-wider">
+                Sublist Style
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSublistStyle("PAGE")}
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-all ${
+                    sublistStyle === "PAGE"
+                      ? "bg-[#5A45FF]/15 border-[#C5C0FF] text-white"
+                      : "bg-[#161619] border-[#1C1C20] hover:border-[#474556]/60 text-[#918EA2]"
+                  }`}
+                >
+                  <PanelRight className={`w-4 h-4 mt-0.5 shrink-0 ${sublistStyle === "PAGE" ? "text-[#C5C0FF]" : "text-[#918EA2]"}`} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#E3E1EC]">Open as Page</div>
+                    <div className="text-[11px] text-[#918EA2] leading-snug mt-0.5">
+                      Drill into a separate subpage
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSublistStyle("INLINE")}
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-all ${
+                    sublistStyle === "INLINE"
+                      ? "bg-[#5A45FF]/15 border-[#C5C0FF] text-white"
+                      : "bg-[#161619] border-[#1C1C20] hover:border-[#474556]/60 text-[#918EA2]"
+                  }`}
+                >
+                  <ListTree className={`w-4 h-4 mt-0.5 shrink-0 ${sublistStyle === "INLINE" ? "text-[#C5C0FF]" : "text-[#918EA2]"}`} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#E3E1EC]">Expand Inline</div>
+                    <div className="text-[11px] text-[#918EA2] leading-snug mt-0.5">
+                      Drop open directly inside list
+                    </div>
+                  </div>
+                </button>
               </div>
             </div>
 

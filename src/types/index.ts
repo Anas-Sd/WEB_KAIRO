@@ -93,6 +93,8 @@ export interface TaskListDto {
   updated_at: number;
 }
 
+export type SublistStyle = "PAGE" | "INLINE";
+
 export interface ListItem {
   id: string;
   userCode: string;
@@ -100,6 +102,7 @@ export interface ListItem {
   parentId: string | null; // Nested hierarchy
   title: string;
   iconName: string;
+  sublistStyle?: SublistStyle; // "PAGE" (drill-down) or "INLINE" (expand in place)
   notes: string | null;
   targetDate: string | null;
   targetDateMillis: number | null;

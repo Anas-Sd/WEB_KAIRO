@@ -33,6 +33,10 @@ export interface ListItemRowProps {
   isSelected?: boolean;
   parentTitle?: string | null;
   onToggleSelect?: () => void;
+  expandedInlineIds?: Set<string>;
+  onToggleInlineExpand?: (itemId: string) => void;
+  onToggleSublistStyle?: (item: ListItem) => void;
+  renderInlineChildren?: (parentItem: ListItem) => React.ReactNode;
   onToggleCompletion: (itemId: string) => void;
   onDrillDown?: (item: ListItem) => void;
   onShowDetails: (item: ListItem) => void;
@@ -52,6 +56,10 @@ export function ListItemRow({
   isSelected = false,
   parentTitle,
   onToggleSelect,
+  expandedInlineIds,
+  onToggleInlineExpand,
+  onToggleSublistStyle,
+  renderInlineChildren,
   onToggleCompletion,
   onDrillDown,
   onShowDetails,
@@ -122,6 +130,12 @@ export function ListItemRow({
         isSelectionMode={isSelectionMode}
         isSelected={isSelected}
         onToggleSelect={onToggleSelect}
+        isExpanded={expandedInlineIds?.has(item.id) ?? false}
+        onToggleExpand={onToggleInlineExpand}
+        onToggleSublistStyle={onToggleSublistStyle}
+        renderInlineChildren={
+          renderInlineChildren ? () => renderInlineChildren(item) : undefined
+        }
         onToggleCompletion={onToggleCompletion}
         onDrillDown={() => onDrillDown?.(item)}
         onShowDetails={onShowDetails}

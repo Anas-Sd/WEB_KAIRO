@@ -13,6 +13,9 @@ import {
   GripVertical,
   Image as ImageIcon,
   CornerDownRight,
+  ChevronDown,
+  ListTree,
+  PanelRight,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
@@ -32,6 +35,10 @@ export interface ParentListItemCardProps {
   isSelectionMode?: boolean;
   isSelected?: boolean;
   onToggleSelect?: () => void;
+  isExpanded?: boolean;
+  onToggleExpand?: (itemId: string) => void;
+  onToggleSublistStyle?: (item: ListItem) => void;
+  renderInlineChildren?: () => React.ReactNode;
   onToggleCompletion: (itemId: string) => void;
   onDrillDown: (item: ListItem) => void;
   onShowDetails: (item: ListItem) => void;
@@ -52,6 +59,10 @@ export function ParentListItemCard({
   isSelectionMode = false,
   isSelected = false,
   onToggleSelect,
+  isExpanded = false,
+  onToggleExpand,
+  onToggleSublistStyle,
+  renderInlineChildren,
   onToggleCompletion,
   onDrillDown,
   onShowDetails,
@@ -99,9 +110,15 @@ export function ParentListItemCard({
     }, 300);
   };
 
+  const isInlineStyle = (item.sublistStyle || "PAGE") === "INLINE";
+
   const handleCardClick = () => {
     if (isSelectionMode && onToggleSelect) {
       onToggleSelect();
+      return;
+    }
+    if (isInlineStyle && !breadcrumbPath && onToggleExpand) {
+      onToggleExpand(item.id);
       return;
     }
     onDrillDown(item);
@@ -200,8 +217,16 @@ export function ParentListItemCard({
             >
               {item.title}
             </h3>
-            <p className="text-xs text-[#918EA2] mt-0.5 font-normal">
-              {completedSubtasks}/{totalSubtasks} completed · {percentage}%
+            <p className="text-xs text-[#918EA2] mt-0.5 font-normal flex items-center gap-1.5 flex-wrap">
+              <span>
+                {completedSubtasks}/{totalSubtasks} completed · {percentage}%
+              </span>
+              {isInlineStyle && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5A45FF]/15 border border-[#5A45FF]/25 text-[10px] font-semibold text-[#C5C0FF]">
+                  <ListTree className="w-2.5 h-2.5" />
+                  Inline
+                </span>
+              )}
             </p>
             {breadcrumbPath && breadcrumbPath.length > 0 && (
               <div
@@ -223,8 +248,26 @@ export function ParentListItemCard({
           </div>
         </div>
 
-        {/* Copy + 3-dots Menu Button */}
+        {/* Inline Expand Toggle + Copy + 3-dots Menu Button */}
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+          {isInlineStyle && !breadcrumbPath && onToggleExpand && (
+            <button
+              type="button"
+              onClick={() => onToggleExpand(item.id)}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                isExpanded
+                  ? "text-[#C5C0FF] bg-[#5A45FF]/15"
+                  : "text-[#918EA2] hover:text-white hover:bg-[#252529]"
+              }`}
+              title={isExpanded ? "Collapse inline items" : "Expand inline items"}
+            >
+              <ChevronDown
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  isExpanded ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          )}
           <CopyButton text={item.title} label="Copy item title" />
           <input
             ref={fileInputRef}
@@ -287,6 +330,24 @@ export function ParentListItemCard({
                   <Edit2 className="w-3.5 h-3.5 text-[#C5C0FF]" />
                   <span>Edit Item</span>
                 </DropdownMenu.Item>
+                {onToggleSublistStyle && (
+                  <DropdownMenu.Item
+                    onClick={() => onToggleSublistStyle(item)}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                  >
+                    {isInlineStyle ? (
+                      <>
+                        <PanelRight className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                        <span>Switch to Page View</span>
+                      </>
+                    ) : (
+                      <>
+                        <ListTree className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                        <span>Switch to Inline Expand</span>
+                      </>
+                    )}
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Separator className="h-px bg-[#252529] my-1" />
                 <DropdownMenu.Item
                   onClick={() => onDeleteItem(item)}
@@ -301,6 +362,15 @@ export function ParentListItemCard({
         </div>
       </div>
 
+      {isInlineStyle && isExpanded && !breadcrumbPath && renderInlineChildren && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="mt-3 pt-3 border-t border-[#252529]/80 pl-3 sm:pl-4 border-l-2 border-l-[#5A45FF]/40 cursor-default"
+        >
+          {renderInlineChildren()}
+        </div>
+      )}
     </div>
   );
 }
