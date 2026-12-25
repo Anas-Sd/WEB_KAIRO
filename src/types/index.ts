@@ -95,6 +95,17 @@ export interface TaskListDto {
 
 export type SublistStyle = "PAGE" | "INLINE";
 
+export type ShareTargetType = "LIST" | "ITEM";
+
+export interface ListShareRecord {
+  token: string;
+  secret?: string;
+  targetType: ShareTargetType;
+  targetId: string;
+  listId: string;
+  createdAt: number;
+}
+
 export interface ListItem {
   id: string;
   userCode: string;

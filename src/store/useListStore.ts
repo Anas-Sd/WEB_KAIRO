@@ -1,6 +1,16 @@
 import { create } from "zustand";
-import { TaskList, TaskListDto, ListItem, ListItemDto, SublistStyle } from "@/types";
+import {
+  TaskList,
+  TaskListDto,
+  ListItem,
+  ListItemDto,
+  SublistStyle,
+  ListShareRecord,
+  ShareTargetType,
+} from "@/types";
 import { supabase } from "@/lib/supabase";
+import { parseItemMetadata, serializeItemMetadata } from "@/lib/listMetadata";
+import { generateRandomHexToken } from "@/lib/shareUtils";
 
 interface ListStoreState {
   lists: TaskList[];
@@ -15,15 +25,32 @@ interface ListStoreState {
   itemSearchQuery: string;
   completedSectionExpanded: boolean;
 
-  // PIN Lock & Unlocked State
-  lockedListPins: Record<string, string>; // listId -> pin
-  unlockedListIds: Set<string>; // Session-based set of unlocked listIds
+  // PIN Lock & Unlocked State (supports both root TaskLists and nested parent ListItems)
+  lockedListPins: Record<string, string>; // listOrItemId -> pin
+  unlockedListIds: Set<string>; // Session-based set of unlocked listOrItemIds
   fetchListPins: (userCode: string, force?: boolean) => Promise<void>;
-  setListPin: (userCode: string, listId: string, pin: string) => Promise<void>;
-  removeListPin: (userCode: string, listId: string) => Promise<void>;
-  unlockListTemporarily: (listId: string) => void;
-  lockListAgain: (listId: string) => void;
+  setListPin: (userCode: string, listOrItemId: string, pin: string) => Promise<void>;
+  removeListPin: (userCode: string, listOrItemId: string) => Promise<void>;
+  unlockListTemporarily: (listOrItemId: string) => void;
+  lockListAgain: (listOrItemId: string) => void;
+  lockAllInList: (listId: string) => void;
   isListLocked: (listId: string) => boolean;
+  isItemDirectlyLocked: (itemId: string) => boolean;
+  isItemOrAncestorLocked: (itemId: string) => boolean;
+  getFirstLockedTargetForItem: (
+    itemId: string
+  ) => { type: "LIST" | "ITEM"; id: string; title: string } | null;
+
+  // Share Links (supports both root TaskLists and any parent ListItem)
+  sharedLinks: Record<string, ListShareRecord>; // targetId -> ListShareRecord
+  fetchListShares: (userCode: string, force?: boolean) => Promise<void>;
+  createOrGetShareLink: (
+    userCode: string,
+    targetType: ShareTargetType,
+    targetId: string,
+    listId: string
+  ) => Promise<ListShareRecord | null>;
+  revokeShareLink: (userCode: string, targetId: string) => Promise<void>;
 
   // List & Item Image Attachments
   listImages: Record<string, string[]>;
@@ -160,73 +187,6 @@ function listDomainToDto(list: TaskList): TaskListDto {
   };
 }
 
-const IMAGES_MARKER = "\n__IMAGES__:";
-const STYLE_INLINE_TOKEN = "__SUBLIST_STYLE__:INLINE";
-const STYLE_MARKER = `\n${STYLE_INLINE_TOKEN}`;
-
-function parseItemMetadata(rawNotes: string | null | undefined): {
-  notes: string | null;
-  images: string[];
-  sublistStyle: SublistStyle;
-} {
-  if (!rawNotes) return { notes: null, images: [], sublistStyle: "PAGE" };
-
-  let working = rawNotes;
-  let images: string[] = [];
-
-  const imgIdx = working.indexOf(IMAGES_MARKER);
-  if (imgIdx !== -1) {
-    const jsonStr = working.slice(imgIdx + IMAGES_MARKER.length).trim();
-    working = working.slice(0, imgIdx);
-    try {
-      const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed)) {
-        images = parsed.filter((x) => typeof x === "string");
-      }
-    } catch {}
-  } else if (working.startsWith("__IMAGES__:")) {
-    const jsonStr = working.slice("__IMAGES__:".length).trim();
-    working = "";
-    try {
-      const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed)) {
-        images = parsed.filter((x) => typeof x === "string");
-      }
-    } catch {}
-  }
-
-  let sublistStyle: SublistStyle = "PAGE";
-  const styleIdx = working.indexOf(STYLE_MARKER);
-  if (styleIdx !== -1) {
-    sublistStyle = "INLINE";
-    working = (working.slice(0, styleIdx) + working.slice(styleIdx + STYLE_MARKER.length)).trim();
-  } else if (working.trim() === STYLE_INLINE_TOKEN) {
-    sublistStyle = "INLINE";
-    working = "";
-  } else if (working.includes(STYLE_INLINE_TOKEN)) {
-    sublistStyle = "INLINE";
-    working = working.replace(STYLE_INLINE_TOKEN, "").trim();
-  }
-
-  const cleanNotes = working.trim() || null;
-  return { notes: cleanNotes, images, sublistStyle };
-}
-
-function serializeItemMetadata(
-  notes: string | null | undefined,
-  images?: string[] | null,
-  sublistStyle?: SublistStyle | null
-): string | null {
-  let out = notes ? notes.trim() : "";
-  if (sublistStyle === "INLINE") {
-    out = out ? `${out}${STYLE_MARKER}` : STYLE_INLINE_TOKEN;
-  }
-  if (!images || images.length === 0) {
-    return out || null;
-  }
-  return (out ? out + IMAGES_MARKER : "__IMAGES__:") + JSON.stringify(images);
-}
-
 function dtoItemToDomain(dto: ListItemDto): ListItem {
   const { notes, images, sublistStyle } = parseItemMetadata(dto.notes);
   return {
@@ -292,6 +252,9 @@ let itemsLastUserCode = "";
 let pinsInFlight: Promise<void> | null = null;
 let pinsLastFetchedAt = 0;
 let pinsLastUserCode = "";
+let sharesInFlight: Promise<void> | null = null;
+let sharesLastFetchedAt = 0;
+let sharesLastUserCode = "";
 const LIST_FETCH_COOLDOWN_MS = 8000;
 
 export const useListStore = create<ListStoreState>((set, get) => ({
@@ -308,6 +271,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   completedSectionExpanded: true,
   lockedListPins: {},
   unlockedListIds: new Set<string>(),
+  sharedLinks: {},
   listImages: {},
 
   fetchListImages: async (userCode: string) => {
@@ -530,11 +494,211 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     set({ unlockedListIds: unlocked });
   },
 
+  lockAllInList: (listId: string) => {
+    const unlocked = new Set(get().unlockedListIds);
+    unlocked.delete(listId);
+    for (const it of get().items) {
+      if (it.listId === listId) {
+        unlocked.delete(it.id);
+      }
+    }
+    set({ unlockedListIds: unlocked });
+  },
+
   isListLocked: (listId: string) => {
     const pin = get().lockedListPins[listId];
     if (!pin) return false;
     // If it has a pin and is not currently temporarily unlocked in this session
     return !get().unlockedListIds.has(listId);
+  },
+
+  isItemDirectlyLocked: (itemId: string) => {
+    const pin = get().lockedListPins[itemId];
+    if (!pin) return false;
+    return !get().unlockedListIds.has(itemId);
+  },
+
+  isItemOrAncestorLocked: (itemId: string) => {
+    return get().getFirstLockedTargetForItem(itemId) !== null;
+  },
+
+  getFirstLockedTargetForItem: (itemId: string) => {
+    const { items, lists, lockedListPins, unlockedListIds } = get();
+    const itemMap = new Map(items.map((i) => [i.id, i]));
+    const target = itemMap.get(itemId);
+    if (!target) return null;
+
+    if (lockedListPins[target.listId] && !unlockedListIds.has(target.listId)) {
+      const rootList = lists.find((l) => l.id === target.listId);
+      return { type: "LIST", id: target.listId, title: rootList?.name || "List" };
+    }
+
+    const chain: ListItem[] = [];
+    let curr: ListItem | undefined = target;
+    const visited = new Set<string>();
+    while (curr && !visited.has(curr.id)) {
+      visited.add(curr.id);
+      chain.unshift(curr);
+      curr = curr.parentId ? itemMap.get(curr.parentId) : undefined;
+    }
+
+    for (const node of chain) {
+      if (lockedListPins[node.id] && !unlockedListIds.has(node.id)) {
+        return { type: "ITEM", id: node.id, title: node.title };
+      }
+    }
+    return null;
+  },
+
+  fetchListShares: async (userCode: string, force = false) => {
+    if (!userCode) return;
+    if (sharesInFlight && sharesLastUserCode === userCode) return sharesInFlight;
+    const now = Date.now();
+    if (!force && sharesLastUserCode === userCode && now - sharesLastFetchedAt < LIST_FETCH_COOLDOWN_MS) {
+      return;
+    }
+    sharesLastUserCode = userCode;
+    sharesInFlight = (async () => {
+      try {
+        const configId = `sys_kairo_list_shares_${userCode}`;
+        const { data, error } = await supabase
+          .from("tasks")
+          .select("notes")
+          .eq("id", configId)
+          .maybeSingle();
+
+        sharesLastFetchedAt = Date.now();
+        if (!error && data && data.notes) {
+          try {
+            const parsed = JSON.parse(data.notes);
+            if (parsed && typeof parsed === "object") {
+              set({ sharedLinks: parsed });
+            }
+          } catch {}
+        }
+      } catch (e) {
+        console.error("Error fetching list shares:", e);
+      } finally {
+        sharesInFlight = null;
+      }
+    })();
+    return sharesInFlight;
+  },
+
+  createOrGetShareLink: async (
+    userCode: string,
+    targetType: ShareTargetType,
+    targetId: string,
+    listId: string
+  ) => {
+    if (!userCode || !targetId || !listId) return null;
+    const existing = get().sharedLinks[targetId];
+    if (existing && existing.token && existing.secret) {
+      try {
+        await supabase.from("tasks").upsert(
+          {
+            id: `sys_kairo_share_${existing.token}`,
+            user_code: userCode,
+            title: "__SYSTEM_SHARE_TOKEN__",
+            notes: JSON.stringify({
+              ...existing,
+              userCode,
+            }),
+            due_date: "2099-01-01",
+            due_time: "12:00",
+            section: "TODAY",
+            is_completed: false,
+            updated_at: Date.now(),
+          },
+          { onConflict: "id" }
+        );
+      } catch {}
+      return existing;
+    }
+
+    const token = generateRandomHexToken(16);
+    const secret = generateRandomHexToken(16);
+    const now = Date.now();
+    const record: ListShareRecord = {
+      token,
+      secret,
+      targetType,
+      targetId,
+      listId,
+      createdAt: now,
+    };
+
+    const nextShares = { ...get().sharedLinks, [targetId]: record };
+    set({ sharedLinks: nextShares });
+
+    try {
+      await supabase.from("tasks").upsert(
+        {
+          id: `sys_kairo_share_${token}`,
+          user_code: userCode,
+          title: "__SYSTEM_SHARE_TOKEN__",
+          notes: JSON.stringify({
+            ...record,
+            userCode,
+          }),
+          due_date: "2099-01-01",
+          due_time: "12:00",
+          section: "TODAY",
+          is_completed: false,
+          created_at: now,
+          updated_at: now,
+        },
+        { onConflict: "id" }
+      );
+
+      await supabase.from("tasks").upsert(
+        {
+          id: `sys_kairo_list_shares_${userCode}`,
+          user_code: userCode,
+          title: "__SYSTEM_LIST_SHARES__",
+          notes: JSON.stringify(nextShares),
+          due_date: "2099-01-01",
+          due_time: "12:00",
+          section: "TODAY",
+          is_completed: false,
+          updated_at: now,
+        },
+        { onConflict: "id" }
+      );
+    } catch (e) {
+      console.error("Error creating share link:", e);
+    }
+    return record;
+  },
+
+  revokeShareLink: async (userCode: string, targetId: string) => {
+    if (!userCode || !targetId) return;
+    const existing = get().sharedLinks[targetId];
+    const nextShares = { ...get().sharedLinks };
+    delete nextShares[targetId];
+    set({ sharedLinks: nextShares });
+
+    try {
+      if (existing?.token) {
+        await supabase.from("tasks").delete().eq("id", `sys_kairo_share_${existing.token}`);
+      }
+      await supabase.from("tasks").upsert(
+        {
+          id: `sys_kairo_list_shares_${userCode}`,
+          user_code: userCode,
+          title: "__SYSTEM_LIST_SHARES__",
+          notes: JSON.stringify(nextShares),
+          due_date: "2099-01-01",
+          due_time: "12:00",
+          section: "TODAY",
+          is_completed: false,
+          updated_at: Date.now(),
+        },
+        { onConflict: "id" }
+      );
+    } catch (e) {
+      console.error("Error revoking share link:", e);
+    }
   },
 
   fetchLists: async (userCode: string, force = false) => {
@@ -749,10 +913,37 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       )
       .subscribe();
 
+    const sharesChannel = supabase
+      .channel(`realtime:sys_list_shares:${userCode}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "tasks",
+          filter: `id=eq.sys_kairo_list_shares_${userCode}`,
+        },
+        (payload) => {
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+            const row = payload.new as { notes?: string };
+            if (row && row.notes) {
+              try {
+                const parsed = JSON.parse(row.notes);
+                if (parsed && typeof parsed === "object") {
+                  set({ sharedLinks: parsed });
+                }
+              } catch {}
+            }
+          }
+        }
+      )
+      .subscribe();
+
     return () => {
       supabase.removeChannel(listChannel);
       supabase.removeChannel(itemChannel);
       supabase.removeChannel(pinsChannel);
+      supabase.removeChannel(sharesChannel);
     };
   },
 

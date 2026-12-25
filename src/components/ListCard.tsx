@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { MoreVertical, Edit2, Trash2, Info, GripVertical, Check, FolderTree, Lock, Unlock, CornerDownRight } from "lucide-react";
+import { MoreVertical, Edit2, Trash2, Info, GripVertical, Check, FolderTree, Lock, Unlock, CornerDownRight, Share2 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { TaskList } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
@@ -19,6 +19,7 @@ interface ListCardProps {
   onDelete: () => void;
   onShowDetails: () => void;
   onToggleLock: () => void;
+  onShare?: () => void;
   isSelectionMode?: boolean;
   isSelected?: boolean;
   onToggleSelect?: () => void;
@@ -37,6 +38,7 @@ export function ListCard({
   onDelete,
   onShowDetails,
   onToggleLock,
+  onShare,
   isSelectionMode = false,
   isSelected = false,
   onToggleSelect,
@@ -167,6 +169,16 @@ export function ListCard({
                   </>
                 )}
               </DropdownMenu.Item>
+
+              {onShare && (
+                <DropdownMenu.Item
+                  onClick={onShare}
+                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#68DBA9]" />
+                  <span>Share Link</span>
+                </DropdownMenu.Item>
+              )}
 
               <DropdownMenu.Item
                 onClick={onEdit}

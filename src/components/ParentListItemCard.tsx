@@ -16,6 +16,9 @@ import {
   ChevronDown,
   ListTree,
   PanelRight,
+  Lock,
+  Unlock,
+  Share2,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ListItem } from "@/types";
@@ -38,6 +41,10 @@ export interface ParentListItemCardProps {
   isExpanded?: boolean;
   onToggleExpand?: (itemId: string) => void;
   onToggleSublistStyle?: (item: ListItem) => void;
+  isLocked?: boolean;
+  hasPin?: boolean;
+  onLockAction?: (item: ListItem, action: "SET_PIN" | "UNLOCK" | "LOCK_NOW" | "REMOVE_PIN") => void;
+  onShareItem?: (item: ListItem) => void;
   renderInlineChildren?: () => React.ReactNode;
   onToggleCompletion: (itemId: string) => void;
   onDrillDown: (item: ListItem) => void;
@@ -62,6 +69,10 @@ export function ParentListItemCard({
   isExpanded = false,
   onToggleExpand,
   onToggleSublistStyle,
+  isLocked = false,
+  hasPin = false,
+  onLockAction,
+  onShareItem,
   renderInlineChildren,
   onToggleCompletion,
   onDrillDown,
@@ -117,6 +128,10 @@ export function ParentListItemCard({
       onToggleSelect();
       return;
     }
+    if (isLocked && onLockAction) {
+      onLockAction(item, "UNLOCK");
+      return;
+    }
     if (isInlineStyle && !breadcrumbPath && onToggleExpand) {
       onToggleExpand(item.id);
       return;
@@ -130,6 +145,8 @@ export function ParentListItemCard({
       className={`group relative p-3.5 rounded-2xl transition-all duration-150 select-none cursor-pointer ${
         isSelected
           ? "bg-[#1C1C20] border border-[#C5C0FF] shadow-lg shadow-[#C5C0FF]/5"
+          : isLocked
+          ? "bg-[#161619] hover:bg-[#1A1A1E] border border-[#5A45FF]/35 hover:border-[#5A45FF]/70 shadow-sm"
           : "bg-[#161619] hover:bg-[#1A1A1E] border border-[#1C1C20] hover:border-[#474556]/50 shadow-sm"
       }`}
     >
@@ -202,30 +219,44 @@ export function ParentListItemCard({
           )}
 
           {/* 40x40 Icon in Squircle */}
-          <div className="w-10 h-10 rounded-xl bg-[#5A45FF]/15 border border-[#5A45FF]/30 flex items-center justify-center text-[#C5C0FF] text-xl shrink-0 shadow-inner">
+          <div className="relative w-10 h-10 rounded-xl bg-[#5A45FF]/15 border border-[#5A45FF]/30 flex items-center justify-center text-[#C5C0FF] text-xl shrink-0 shadow-inner">
             {renderListIcon(item.iconName || "list", "w-5 h-5")}
+            {isLocked && (
+              <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#5A45FF] flex items-center justify-center text-white shadow">
+                <Lock className="w-2.5 h-2.5" />
+              </span>
+            )}
           </div>
 
           {/* Title & Subtasks completed count */}
           <div className="flex-1 min-w-0">
-            <h3
-              className={`text-sm font-bold tracking-wide truncate transition-all duration-200 ${
-                localCompleted
-                  ? "line-through text-[#918EA2]/60"
-                  : "text-[#E3E1EC] group-hover:text-white"
-              }`}
-            >
-              {item.title}
-            </h3>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h3
+                className={`text-sm font-bold tracking-wide truncate transition-all duration-200 ${
+                  localCompleted
+                    ? "line-through text-[#918EA2]/60"
+                    : "text-[#E3E1EC] group-hover:text-white"
+                }`}
+              >
+                {item.title}
+              </h3>
+              {isLocked && <Lock className="w-3 h-3 text-[#C5C0FF] shrink-0" />}
+            </div>
             <p className="text-xs text-[#918EA2] mt-0.5 font-normal flex items-center gap-1.5 flex-wrap">
-              <span>
-                {completedSubtasks}/{totalSubtasks} completed · {percentage}%
-              </span>
-              {isInlineStyle && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5A45FF]/15 border border-[#5A45FF]/25 text-[10px] font-semibold text-[#C5C0FF]">
-                  <ListTree className="w-2.5 h-2.5" />
-                  Inline
-                </span>
+              {isLocked ? (
+                <span className="text-[#C5C0FF] font-medium">Locked with PIN</span>
+              ) : (
+                <>
+                  <span>
+                    {completedSubtasks}/{totalSubtasks} completed · {percentage}%
+                  </span>
+                  {isInlineStyle && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#5A45FF]/15 border border-[#5A45FF]/25 text-[10px] font-semibold text-[#C5C0FF]">
+                      <ListTree className="w-2.5 h-2.5" />
+                      Inline
+                    </span>
+                  )}
+                </>
               )}
             </p>
             {breadcrumbPath && breadcrumbPath.length > 0 && (
@@ -250,7 +281,7 @@ export function ParentListItemCard({
 
         {/* Inline Expand Toggle + Copy + 3-dots Menu Button */}
         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-          {isInlineStyle && !breadcrumbPath && onToggleExpand && (
+          {isInlineStyle && !isLocked && !breadcrumbPath && onToggleExpand && (
             <button
               type="button"
               onClick={() => onToggleExpand(item.id)}
@@ -302,20 +333,69 @@ export function ParentListItemCard({
                   <Info className="w-3.5 h-3.5 text-[#C5C0FF]" />
                   <span>Details</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none transition-colors"
-                >
-                  <ImageIcon className="w-3.5 h-3.5 text-[#C5C0FF]" />
-                  <span>Attach Images</span>
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  onClick={() => onAddSubtasks(item)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
-                >
-                  <PlusCircle className="w-3.5 h-3.5 text-[#68DBA9]" />
-                  <span>Add Subtask</span>
-                </DropdownMenu.Item>
+                {onShareItem && (
+                  <DropdownMenu.Item
+                    onClick={() => onShareItem(item)}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-[#68DBA9]" />
+                    <span>Share Link</span>
+                  </DropdownMenu.Item>
+                )}
+                {onLockAction && (
+                  isLocked ? (
+                    <DropdownMenu.Item
+                      onClick={() => onLockAction(item, "UNLOCK")}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
+                    >
+                      <Unlock className="w-3.5 h-3.5 text-[#68DBA9]" />
+                      <span>Unlock Folder</span>
+                    </DropdownMenu.Item>
+                  ) : hasPin ? (
+                    <>
+                      <DropdownMenu.Item
+                        onClick={() => onLockAction(item, "LOCK_NOW")}
+                        className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB77D] rounded-lg cursor-pointer outline-none transition-colors"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-[#FFB77D]" />
+                        <span>Lock Now</span>
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        onClick={() => onLockAction(item, "REMOVE_PIN")}
+                        className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB4AB] rounded-lg cursor-pointer outline-none transition-colors"
+                      >
+                        <Unlock className="w-3.5 h-3.5 text-[#FFB4AB]" />
+                        <span>Unlock Permanently</span>
+                      </DropdownMenu.Item>
+                    </>
+                  ) : (
+                    <DropdownMenu.Item
+                      onClick={() => onLockAction(item, "SET_PIN")}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                      <span>Lock Folder</span>
+                    </DropdownMenu.Item>
+                  )
+                )}
+                {!isLocked && (
+                  <>
+                    <DropdownMenu.Item
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none transition-colors"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                      <span>Attach Images</span>
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item
+                      onClick={() => onAddSubtasks(item)}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5 text-[#68DBA9]" />
+                      <span>Add Subtask</span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
                 <DropdownMenu.Item
                   onClick={() => onAdjustParent(item)}
                   className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB77D] rounded-lg cursor-pointer outline-none transition-colors"
@@ -330,7 +410,7 @@ export function ParentListItemCard({
                   <Edit2 className="w-3.5 h-3.5 text-[#C5C0FF]" />
                   <span>Edit Item</span>
                 </DropdownMenu.Item>
-                {onToggleSublistStyle && (
+                {onToggleSublistStyle && !isLocked && (
                   <DropdownMenu.Item
                     onClick={() => onToggleSublistStyle(item)}
                     className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
@@ -348,21 +428,25 @@ export function ParentListItemCard({
                     )}
                   </DropdownMenu.Item>
                 )}
-                <DropdownMenu.Separator className="h-px bg-[#252529] my-1" />
-                <DropdownMenu.Item
-                  onClick={() => onDeleteItem(item)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#FFB4AB] hover:bg-[#93000A]/30 rounded-lg cursor-pointer outline-none transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5 text-[#FFB4AB]" />
-                  <span>Delete</span>
-                </DropdownMenu.Item>
+                {!isLocked && (
+                  <>
+                    <DropdownMenu.Separator className="h-px bg-[#252529] my-1" />
+                    <DropdownMenu.Item
+                      onClick={() => onDeleteItem(item)}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#FFB4AB] hover:bg-[#93000A]/30 rounded-lg cursor-pointer outline-none transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-[#FFB4AB]" />
+                      <span>Delete</span>
+                    </DropdownMenu.Item>
+                  </>
+                )}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </div>
       </div>
 
-      {isInlineStyle && isExpanded && !breadcrumbPath && renderInlineChildren && (
+      {isInlineStyle && isExpanded && !isLocked && !breadcrumbPath && renderInlineChildren && (
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}

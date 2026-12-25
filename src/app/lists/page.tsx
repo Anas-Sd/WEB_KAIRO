@@ -60,7 +60,8 @@ import {
   DeleteItemDialog,
 } from "@/components/ListItemDialogs";
 import { PinDialog, PinDialogMode } from "@/components/PinDialog";
-import { Lock } from "lucide-react";
+import { ShareListDialog, ShareTargetInfo } from "@/components/ShareListDialog";
+import { Lock, Unlock, Share2 } from "lucide-react";
 
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
@@ -258,15 +259,32 @@ export default function ListsPage() {
     removeListPin,
     unlockListTemporarily,
     lockListAgain,
+    lockAllInList,
     isListLocked,
+    isItemDirectlyLocked,
+    getFirstLockedTargetForItem,
+    sharedLinks,
+    createOrGetShareLink,
+    revokeShareLink,
   } = useListStore();
 
   const userCode = user?.code || "";
 
-  // PIN Lock Dialog State
+  // PIN Lock Dialog State (supports both root TaskLists and nested parent ListItems)
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [pinDialogMode, setPinDialogMode] = useState<PinDialogMode>("SET_PIN");
-  const [pinTargetList, setPinTargetList] = useState<TaskList | null>(null);
+  const [pinTarget, setPinTarget] = useState<{
+    type: "LIST" | "ITEM";
+    id: string;
+    title: string;
+    listId: string;
+    openListOnUnlock?: boolean;
+    expandInlineOnUnlock?: boolean;
+    drillIntoOnUnlock?: ListItem;
+  } | null>(null);
+
+  // Share Link Dialog State
+  const [shareTarget, setShareTarget] = useState<ShareTargetInfo | null>(null);
 
   // Modals state
   const [createListOpen, setCreateListOpen] = useState(false);
@@ -369,6 +387,27 @@ export default function ListsPage() {
     [lists, items]
   );
 
+  // Helper to check if an item has any locked strict ancestor (list or parent items)
+  const hasLockedStrictAncestor = useCallback(
+    (item: ListItem): boolean => {
+      if (isListLocked(item.listId)) return true;
+      if (!item.parentId) return false;
+      const listItems = items.filter((i) => i.listId === item.listId);
+      const itemMap = new Map(listItems.map((i) => [i.id, i]));
+      let curr: string | null | undefined = item.parentId;
+      const visited = new Set<string>();
+      while (curr && !visited.has(curr)) {
+        visited.add(curr);
+        if (lockedListPins[curr] && !unlockedListIds.has(curr)) {
+          return true;
+        }
+        curr = itemMap.get(curr)?.parentId;
+      }
+      return false;
+    },
+    [items, isListLocked, lockedListPins, unlockedListIds]
+  );
+
   // Helper to drill down directly to an item
   const navigateToItem = useCallback(
     (item: ListItem) => {
@@ -394,9 +433,15 @@ export default function ListsPage() {
 
       pendingBreadcrumbsRef.current = ancestors;
 
-      const targetList = lists.find((l) => l.id === item.listId);
-      if (targetList && isListLocked(targetList.id)) {
-        setPinTargetList(targetList);
+      const firstLocked = getFirstLockedTargetForItem(item.id);
+      if (firstLocked) {
+        setPinTarget({
+          type: firstLocked.type,
+          id: firstLocked.id,
+          title: firstLocked.title,
+          listId: item.listId,
+          openListOnUnlock: selectedListId !== item.listId,
+        });
         setPinDialogMode("UNLOCK_TEMPORARY");
         setPinDialogOpen(true);
         return;
@@ -411,10 +456,18 @@ export default function ListsPage() {
       setSearchQuery("");
       setItemSearchQuery("");
     },
-    [lists, items, selectedListId, isListLocked, setSearchQuery, setItemSearchQuery, setSelectedListId, setPinTargetList, setPinDialogMode, setPinDialogOpen]
+    [
+      lists,
+      items,
+      selectedListId,
+      getFirstLockedTargetForItem,
+      setSearchQuery,
+      setItemSearchQuery,
+      setSelectedListId,
+    ]
   );
 
-  // Filtered lists and global items for overview (never expose items inside locked lists)
+  // Filtered lists and global items for overview (never expose items inside locked lists or locked folders)
   const { filteredLists, matchingGlobalItems } = useMemo(() => {
     if (!searchQuery.trim()) {
       return { filteredLists: lists, matchingGlobalItems: [] };
@@ -422,7 +475,8 @@ export default function ListsPage() {
     const q = searchQuery.toLowerCase().trim();
     const matchingItems = items.filter(
       (i) =>
-        !isListLocked(i.listId) &&
+        !hasLockedStrictAncestor(i) &&
+        !isItemDirectlyLocked(i.id) &&
         (i.title.toLowerCase().includes(q) || (i.notes && i.notes.toLowerCase().includes(q)))
     );
     const matchedLists = lists.filter((l) => l.name.toLowerCase().includes(q));
@@ -430,7 +484,7 @@ export default function ListsPage() {
       filteredLists: matchedLists,
       matchingGlobalItems: matchingItems,
     };
-  }, [lists, items, searchQuery, isListLocked]);
+  }, [lists, items, searchQuery, hasLockedStrictAncestor, isItemDirectlyLocked]);
 
   // Items for currently selected list
   const currentListItems = useMemo(() => {
@@ -502,7 +556,10 @@ export default function ListsPage() {
     let base: ListItem[];
     if (isSearching) {
       base = currentListItems.filter(
-        (i) => i.title.toLowerCase().includes(q) || (i.notes && i.notes.toLowerCase().includes(q))
+        (i) =>
+          !hasLockedStrictAncestor(i) &&
+          !isItemDirectlyLocked(i.id) &&
+          (i.title.toLowerCase().includes(q) || (i.notes && i.notes.toLowerCase().includes(q)))
       );
     } else if (currentParent == null) {
       base = currentListItems.filter((i) => !i.parentId);
@@ -519,7 +576,7 @@ export default function ListsPage() {
         (a, b) => (b.completedAt || 0) - (a.completedAt || 0)
       ),
     };
-  }, [currentListItems, itemSearchQuery, currentParent]);
+  }, [currentListItems, itemSearchQuery, currentParent, hasLockedStrictAncestor, isItemDirectlyLocked]);
 
   // Keep selection strictly consistent with currently visible search/scope results
   const visibleOverviewListIds = useMemo(
@@ -530,8 +587,31 @@ export default function ListsPage() {
     () => (selectedListId || !searchQuery.trim() ? [] : matchingGlobalItems.map((i) => i.id)),
     [selectedListId, searchQuery, matchingGlobalItems]
   );
+  const activeDetailLockTarget = useMemo(() => {
+    if (!currentList) return null;
+    if (isListLocked(currentList.id)) {
+      return {
+        type: "LIST" as const,
+        id: currentList.id,
+        title: currentList.name,
+        listId: currentList.id,
+      };
+    }
+    for (const crumb of itemBreadcrumbs) {
+      if (isItemDirectlyLocked(crumb.id)) {
+        return {
+          type: "ITEM" as const,
+          id: crumb.id,
+          title: crumb.title,
+          listId: crumb.listId,
+        };
+      }
+    }
+    return null;
+  }, [currentList, isListLocked, itemBreadcrumbs, isItemDirectlyLocked]);
+
   const visibleDetailItemIds = useMemo(() => {
-    if (!selectedListId || (currentList && isListLocked(currentList.id))) return [];
+    if (!selectedListId || activeDetailLockTarget) return [];
     const base = [...scopedActiveItems, ...scopedCompletedItems];
     if (itemSearchQuery.trim()) return base.map((i) => i.id);
 
@@ -551,7 +631,11 @@ export default function ListsPage() {
         if (visited.has(it.id)) continue;
         visited.add(it.id);
         ids.push(it.id);
-        if ((it.sublistStyle || "PAGE") === "INLINE" && expandedInlineIds.has(it.id)) {
+        if (
+          (it.sublistStyle || "PAGE") === "INLINE" &&
+          expandedInlineIds.has(it.id) &&
+          !isItemDirectlyLocked(it.id)
+        ) {
           const direct = childrenByParent.get(it.id) || [];
           const active = direct.filter((c) => !c.isCompleted);
           const completed = expandedInlineCompletedIds.has(it.id)
@@ -565,14 +649,14 @@ export default function ListsPage() {
     return ids;
   }, [
     selectedListId,
-    currentList,
-    isListLocked,
+    activeDetailLockTarget,
     scopedActiveItems,
     scopedCompletedItems,
     itemSearchQuery,
     currentListItems,
     expandedInlineIds,
     expandedInlineCompletedIds,
+    isItemDirectlyLocked,
   ]);
 
   useEffect(() => {
@@ -591,14 +675,73 @@ export default function ListsPage() {
     pruneSelection,
   ]);
 
-  const toggleInlineExpand = useCallback((itemId: string) => {
-    setExpandedInlineIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
-      return next;
-    });
-  }, []);
+  const toggleInlineExpand = useCallback(
+    (itemId: string) => {
+      if (isItemDirectlyLocked(itemId)) {
+        const target = currentListItems.find((i) => i.id === itemId);
+        if (target) {
+          setPinTarget({
+            type: "ITEM",
+            id: target.id,
+            title: target.title,
+            listId: target.listId,
+            expandInlineOnUnlock: true,
+          });
+          setPinDialogMode("UNLOCK_TEMPORARY");
+          setPinDialogOpen(true);
+        }
+        return;
+      }
+      setExpandedInlineIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(itemId)) next.delete(itemId);
+        else next.add(itemId);
+        return next;
+      });
+    },
+    [isItemDirectlyLocked, currentListItems]
+  );
+
+  const handleLockItemAction = useCallback(
+    (item: ListItem, action: "SET_PIN" | "UNLOCK" | "LOCK_NOW" | "REMOVE_PIN") => {
+      if (action === "LOCK_NOW") {
+        lockListAgain(item.id);
+        setExpandedInlineIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+        return;
+      }
+      setPinTarget({
+        type: "ITEM",
+        id: item.id,
+        title: item.title,
+        listId: item.listId,
+        expandInlineOnUnlock: action === "UNLOCK" && (item.sublistStyle || "PAGE") === "INLINE",
+        drillIntoOnUnlock: action === "UNLOCK" && (item.sublistStyle || "PAGE") !== "INLINE" ? item : undefined,
+      });
+      setPinDialogMode(
+        action === "SET_PIN" ? "SET_PIN" : action === "REMOVE_PIN" ? "REMOVE_PIN" : "UNLOCK_TEMPORARY"
+      );
+      setPinDialogOpen(true);
+    },
+    [lockListAgain]
+  );
+
+  const handleShareItem = useCallback(
+    (item: ListItem) => {
+      setShareTarget({
+        targetType: "ITEM",
+        targetId: item.id,
+        listId: item.listId,
+        title: item.title,
+        iconName: item.iconName || "list",
+        hasPinLock: Boolean(lockedListPins[item.id] || lockedListPins[item.listId]),
+      });
+    },
+    [lockedListPins]
+  );
 
   const toggleInlineCompleted = useCallback((parentId: string) => {
     setExpandedInlineCompletedIds((prev) => {
@@ -638,6 +781,10 @@ export default function ListsPage() {
         onToggleInlineExpand={toggleInlineExpand}
         onToggleInlineCompleted={toggleInlineCompleted}
         onToggleSublistStyle={handleToggleSublistStyle}
+        isItemDirectlyLocked={isItemDirectlyLocked}
+        hasItemPin={(id) => Boolean(lockedListPins[id])}
+        onLockItemAction={handleLockItemAction}
+        onShareItem={handleShareItem}
         onToggleSelect={toggleSelectItem}
         onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
         onQuickAdd={async (parentId, title) => {
@@ -648,7 +795,13 @@ export default function ListsPage() {
         onReorderSiblings={async (reordered) => {
           await reorderItems(userCode, reordered);
         }}
-        onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
+        onDrillDown={(it) => {
+          if (isItemDirectlyLocked(it.id)) {
+            handleLockItemAction(it, "UNLOCK");
+            return;
+          }
+          setItemBreadcrumbs((prev) => [...prev, it]);
+        }}
         onShowDetails={setItemForDetails}
         onEditItem={setItemToEdit}
         onAddSubtasks={(parent) => {
@@ -674,6 +827,10 @@ export default function ListsPage() {
       toggleInlineExpand,
       toggleInlineCompleted,
       handleToggleSublistStyle,
+      isItemDirectlyLocked,
+      lockedListPins,
+      handleLockItemAction,
+      handleShareItem,
       toggleSelectItem,
       toggleItemCompletion,
       userCode,
@@ -934,7 +1091,13 @@ export default function ListsPage() {
                                   isLocked={locked}
                                   onClick={() => {
                                     if (locked) {
-                                      setPinTargetList(list);
+                                      setPinTarget({
+                                        type: "LIST",
+                                        id: list.id,
+                                        title: list.name,
+                                        listId: list.id,
+                                        openListOnUnlock: true,
+                                      });
                                       setPinDialogMode("UNLOCK_TEMPORARY");
                                       setPinDialogOpen(true);
                                     } else {
@@ -950,7 +1113,12 @@ export default function ListsPage() {
                                   }}
                                   onShowDetails={() => setListForDetails(list)}
                                   onToggleLock={() => {
-                                    setPinTargetList(list);
+                                    setPinTarget({
+                                      type: "LIST",
+                                      id: list.id,
+                                      title: list.name,
+                                      listId: list.id,
+                                    });
                                     if (lockedListPins[list.id]) {
                                       setPinDialogMode("REMOVE_PIN");
                                     } else {
@@ -958,6 +1126,16 @@ export default function ListsPage() {
                                     }
                                     setPinDialogOpen(true);
                                   }}
+                                  onShare={() =>
+                                    setShareTarget({
+                                      targetType: "LIST",
+                                      targetId: list.id,
+                                      listId: list.id,
+                                      title: list.name,
+                                      iconName: list.iconName || "list",
+                                      hasPinLock: Boolean(lockedListPins[list.id]),
+                                    })
+                                  }
                                   isSelectionMode={isSelectionMode}
                                   isSelected={selectedListIds.has(list.id)}
                                   onToggleSelect={() => toggleSelectList(list.id)}
@@ -1039,7 +1217,13 @@ export default function ListsPage() {
                                   isLocked={locked}
                                   onClick={() => {
                                     if (locked) {
-                                      setPinTargetList(list);
+                                      setPinTarget({
+                                        type: "LIST",
+                                        id: list.id,
+                                        title: list.name,
+                                        listId: list.id,
+                                        openListOnUnlock: true,
+                                      });
                                       setPinDialogMode("UNLOCK_TEMPORARY");
                                       setPinDialogOpen(true);
                                     } else {
@@ -1055,7 +1239,12 @@ export default function ListsPage() {
                                   }}
                                   onShowDetails={() => setListForDetails(list)}
                                   onToggleLock={() => {
-                                    setPinTargetList(list);
+                                    setPinTarget({
+                                      type: "LIST",
+                                      id: list.id,
+                                      title: list.name,
+                                      listId: list.id,
+                                    });
                                     if (lockedListPins[list.id]) {
                                       setPinDialogMode("REMOVE_PIN");
                                     } else {
@@ -1063,6 +1252,16 @@ export default function ListsPage() {
                                     }
                                     setPinDialogOpen(true);
                                   }}
+                                  onShare={() =>
+                                    setShareTarget({
+                                      targetType: "LIST",
+                                      targetId: list.id,
+                                      listId: list.id,
+                                      title: list.name,
+                                      iconName: list.iconName || "list",
+                                      hasPinLock: Boolean(lockedListPins[list.id]),
+                                    })
+                                  }
                                   isSelectionMode={isSelectionMode}
                                   isSelected={selectedListIds.has(list.id)}
                                   onToggleSelect={() => toggleSelectList(list.id)}
@@ -1170,7 +1369,7 @@ export default function ListsPage() {
                           setItemBreadcrumbs((prev) => prev.slice(0, -1));
                         } else {
                           if (currentList) {
-                            lockListAgain(currentList.id);
+                            lockAllInList(currentList.id);
                           }
                           setSelectedListId(null);
                           setItemBreadcrumbs([]);
@@ -1255,7 +1454,7 @@ export default function ListsPage() {
                               </DropdownMenu.Item>
                             )
                           )}
-                          {currentList && !isListLocked(currentList.id) && (
+                          {currentList && !activeDetailLockTarget && (
                             <DropdownMenu.Item
                               onClick={() => {
                                 setParentForSubtasks(currentParent);
@@ -1265,6 +1464,28 @@ export default function ListsPage() {
                             >
                               <Layers className="w-3.5 h-3.5 text-[#C5C0FF]" />
                               <span>Add Multiple Items</span>
+                            </DropdownMenu.Item>
+                          )}
+                          {(currentParent || currentList) && (
+                            <DropdownMenu.Item
+                              onClick={() => {
+                                if (currentParent) {
+                                  handleShareItem(currentParent);
+                                } else if (currentList) {
+                                  setShareTarget({
+                                    targetType: "LIST",
+                                    targetId: currentList.id,
+                                    listId: currentList.id,
+                                    title: currentList.name,
+                                    iconName: currentList.iconName || "list",
+                                    hasPinLock: Boolean(lockedListPins[currentList.id]),
+                                  });
+                                }
+                              }}
+                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
+                            >
+                              <Share2 className="w-3.5 h-3.5 text-[#68DBA9]" />
+                              <span>{currentParent ? "Share Parent Folder" : "Share List"}</span>
                             </DropdownMenu.Item>
                           )}
                           <DropdownMenu.Item
@@ -1285,57 +1506,85 @@ export default function ListsPage() {
                             <FolderTree className="w-3.5 h-3.5 text-[#FFB77D]" />
                             <span>Adjust Parent List</span>
                           </DropdownMenu.Item>
-                          {currentList && isListLocked(currentList.id) && (
-                            <DropdownMenu.Item
-                              onClick={() => {
-                                setPinTargetList(currentList);
-                                setPinDialogMode("UNLOCK_TEMPORARY");
-                                setPinDialogOpen(true);
-                              }}
-                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
-                            >
-                              <Lock className="w-3.5 h-3.5 text-[#68DBA9]" />
-                              <span>Unlock List</span>
-                            </DropdownMenu.Item>
-                          )}
-                          {currentList && lockedListPins[currentList.id] && !isListLocked(currentList.id) && (
-                            <>
+                          {(() => {
+                            const lockScopeId = currentParent?.id || currentList?.id || "";
+                            const lockScopeTitle = currentParent?.title || currentList?.name || "List";
+                            const lockScopeType: "LIST" | "ITEM" = currentParent ? "ITEM" : "LIST";
+                            const lockScopeListId = currentParent?.listId || currentList?.id || "";
+                            if (!lockScopeId) return null;
+                            const hasScopePin = Boolean(lockedListPins[lockScopeId]);
+                            const isScopeLocked = hasScopePin && !unlockedListIds.has(lockScopeId);
+                            const scopeNoun = currentParent ? "Folder" : "List";
+
+                            if (isScopeLocked) {
+                              return (
+                                <DropdownMenu.Item
+                                  onClick={() => {
+                                    setPinTarget({
+                                      type: lockScopeType,
+                                      id: lockScopeId,
+                                      title: lockScopeTitle,
+                                      listId: lockScopeListId,
+                                    });
+                                    setPinDialogMode("UNLOCK_TEMPORARY");
+                                    setPinDialogOpen(true);
+                                  }}
+                                  className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#68DBA9] rounded-lg cursor-pointer outline-none transition-colors"
+                                >
+                                  <Unlock className="w-3.5 h-3.5 text-[#68DBA9]" />
+                                  <span>Unlock {scopeNoun}</span>
+                                </DropdownMenu.Item>
+                              );
+                            }
+                            if (hasScopePin) {
+                              return (
+                                <>
+                                  <DropdownMenu.Item
+                                    onClick={() => lockListAgain(lockScopeId)}
+                                    className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB77D] rounded-lg cursor-pointer outline-none transition-colors"
+                                  >
+                                    <Lock className="w-3.5 h-3.5 text-[#FFB77D]" />
+                                    <span>Lock Now</span>
+                                  </DropdownMenu.Item>
+                                  <DropdownMenu.Item
+                                    onClick={() => {
+                                      setPinTarget({
+                                        type: lockScopeType,
+                                        id: lockScopeId,
+                                        title: lockScopeTitle,
+                                        listId: lockScopeListId,
+                                      });
+                                      setPinDialogMode("REMOVE_PIN");
+                                      setPinDialogOpen(true);
+                                    }}
+                                    className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB4AB] rounded-lg cursor-pointer outline-none transition-colors"
+                                  >
+                                    <Unlock className="w-3.5 h-3.5 text-[#FFB4AB]" />
+                                    <span>Unlock Permanently</span>
+                                  </DropdownMenu.Item>
+                                </>
+                              );
+                            }
+                            return (
                               <DropdownMenu.Item
                                 onClick={() => {
-                                  lockListAgain(currentList.id);
-                                }}
-                                className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB77D] rounded-lg cursor-pointer outline-none transition-colors"
-                              >
-                                <Lock className="w-3.5 h-3.5 text-[#FFB77D]" />
-                                <span>Lock Now</span>
-                              </DropdownMenu.Item>
-                              <DropdownMenu.Item
-                                onClick={() => {
-                                  setPinTargetList(currentList);
-                                  setPinDialogMode("REMOVE_PIN");
+                                  setPinTarget({
+                                    type: lockScopeType,
+                                    id: lockScopeId,
+                                    title: lockScopeTitle,
+                                    listId: lockScopeListId,
+                                  });
+                                  setPinDialogMode("SET_PIN");
                                   setPinDialogOpen(true);
                                 }}
-                                className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#FFB4AB] rounded-lg cursor-pointer outline-none transition-colors"
+                                className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
                               >
-                                <Lock className="w-3.5 h-3.5 text-[#FFB4AB]" />
-                                <span>Unlock Permanently</span>
+                                <Lock className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                                <span>Lock {scopeNoun}</span>
                               </DropdownMenu.Item>
-                            </>
-                          )}
-                          {currentList && !lockedListPins[currentList.id] && (
-                            <DropdownMenu.Item
-                              onClick={() => {
-                                setPinTargetList(currentList);
-                                setPinDialogMode("SET_PIN");
-                                setPinDialogOpen(true);
-                              }}
-                              className="flex items-center gap-2 px-3 py-2 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
-                            >
-                              <Lock className="w-3.5 h-3.5 text-[#C5C0FF]" />
-                              <span>Lock List</span>
-                            </DropdownMenu.Item>
-                          )}
-                          {(!currentList || !isListLocked(currentList.id)) && (
+                            );
+                          })()}
+                          {!activeDetailLockTarget && (
                             <DropdownMenu.Item
                               onClick={() => {
                                 if (isSelectionMode) exitSelectionMode();
@@ -1372,7 +1621,7 @@ export default function ListsPage() {
                     </DropdownMenu.Root>
                   </div>
 
-                  {isSelectionMode && (!currentList || !isListLocked(currentList.id)) && (
+                  {isSelectionMode && !activeDetailLockTarget && (
                     <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 px-3 py-1.5 rounded-xl bg-[#16161F] border border-[#5A45FF]/35 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-[#C5C0FF]">
@@ -1447,21 +1696,21 @@ export default function ListsPage() {
                 ) : null}
               </div>
 
-              {currentList && isListLocked(currentList.id) ? (
+              {activeDetailLockTarget ? (
                 <div className="flex-1 flex flex-col items-center justify-center py-20 px-4 text-center">
                   <div className="w-16 h-16 rounded-2xl bg-[#5A45FF]/10 border border-[#5A45FF]/30 flex items-center justify-center text-[#C5C0FF] mb-4 shadow-lg shadow-[#5A45FF]/10">
                     <Lock className="w-8 h-8" />
                   </div>
                   <h3 className="text-lg font-bold text-white mb-1.5">
-                    {currentList.name} is Locked
+                    {activeDetailLockTarget.title} is Locked
                   </h3>
                   <p className="text-xs text-[#918EA2] max-w-sm mb-6 leading-relaxed">
-                    This list is protected with a PIN. Enter the PIN to view subtasks and manage items in this list.
+                    This {activeDetailLockTarget.type === "LIST" ? "list" : "parent folder"} is protected with a PIN. Enter the PIN to view subtasks and manage items inside it.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      setPinTargetList(currentList);
+                      setPinTarget(activeDetailLockTarget);
                       setPinDialogMode("UNLOCK_TEMPORARY");
                       setPinDialogOpen(true);
                     }}
@@ -1545,9 +1794,19 @@ export default function ListsPage() {
                                 expandedInlineIds={expandedInlineIds}
                                 onToggleInlineExpand={toggleInlineExpand}
                                 onToggleSublistStyle={handleToggleSublistStyle}
+                                isItemDirectlyLocked={isItemDirectlyLocked}
+                                hasItemPin={(id) => Boolean(lockedListPins[id])}
+                                onLockItemAction={handleLockItemAction}
+                                onShareItem={handleShareItem}
                                 renderInlineChildren={renderInlineChildren}
                                 onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
-                                onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
+                                onDrillDown={(it) => {
+                                  if (isItemDirectlyLocked(it.id)) {
+                                    handleLockItemAction(it, "UNLOCK");
+                                    return;
+                                  }
+                                  setItemBreadcrumbs((prev) => [...prev, it]);
+                                }}
                                 onShowDetails={setItemForDetails}
                                 onEditItem={setItemToEdit}
                                 onAddSubtasks={(parent) => {
@@ -1611,9 +1870,19 @@ export default function ListsPage() {
                                 expandedInlineIds={expandedInlineIds}
                                 onToggleInlineExpand={toggleInlineExpand}
                                 onToggleSublistStyle={handleToggleSublistStyle}
+                                isItemDirectlyLocked={isItemDirectlyLocked}
+                                hasItemPin={(id) => Boolean(lockedListPins[id])}
+                                onLockItemAction={handleLockItemAction}
+                                onShareItem={handleShareItem}
                                 renderInlineChildren={renderInlineChildren}
                                 onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
-                                onDrillDown={(it) => setItemBreadcrumbs((prev) => [...prev, it])}
+                                onDrillDown={(it) => {
+                                  if (isItemDirectlyLocked(it.id)) {
+                                    handleLockItemAction(it, "UNLOCK");
+                                    return;
+                                  }
+                                  setItemBreadcrumbs((prev) => [...prev, it]);
+                                }}
                                 onShowDetails={setItemForDetails}
                                 onEditItem={setItemToEdit}
                                 onAddSubtasks={(parent) => {
@@ -1919,42 +2188,70 @@ export default function ListsPage() {
             }}
           />
 
-          {/* PIN Lock / Unlock Dialog */}
+          {/* PIN Lock / Unlock Dialog (root lists & nested parent folders) */}
           <PinDialog
             open={pinDialogOpen}
             onOpenChange={(open) => {
               setPinDialogOpen(open);
-              if (!open) setPinTargetList(null);
+              if (!open) setPinTarget(null);
             }}
             mode={pinDialogMode}
-            listName={pinTargetList?.name || "List"}
+            listName={pinTarget?.title || "List"}
             onConfirm={async (pin) => {
-              if (!pinTargetList) return false;
+              if (!pinTarget) return false;
               if (pinDialogMode === "SET_PIN") {
-                await setListPin(userCode, pinTargetList.id, pin);
+                await setListPin(userCode, pinTarget.id, pin);
                 return true;
               } else if (pinDialogMode === "UNLOCK_TEMPORARY") {
-                const actualPin = lockedListPins[pinTargetList.id];
+                const actualPin = lockedListPins[pinTarget.id];
                 if (actualPin && actualPin === pin) {
-                  unlockListTemporarily(pinTargetList.id);
+                  unlockListTemporarily(pinTarget.id);
                   if (pendingBreadcrumbsRef.current !== null) {
-                    setItemBreadcrumbs(pendingBreadcrumbsRef.current);
+                    const pending = pendingBreadcrumbsRef.current;
                     pendingBreadcrumbsRef.current = null;
+                    if (pinTarget.openListOnUnlock) {
+                      pendingBreadcrumbsRef.current = pending;
+                      setSelectedListId(pinTarget.listId);
+                    } else {
+                      setItemBreadcrumbs(pending);
+                    }
+                  } else if (pinTarget.openListOnUnlock) {
+                    setSelectedListId(pinTarget.listId);
+                  } else if (pinTarget.expandInlineOnUnlock) {
+                    setExpandedInlineIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(pinTarget.id);
+                      return next;
+                    });
+                  } else if (pinTarget.drillIntoOnUnlock) {
+                    const drillTarget = pinTarget.drillIntoOnUnlock;
+                    setItemBreadcrumbs((prev) => [...prev, drillTarget]);
                   }
-                  setSelectedListId(pinTargetList.id);
                   return true;
                 }
                 return false;
               } else if (pinDialogMode === "REMOVE_PIN") {
-                const actualPin = lockedListPins[pinTargetList.id];
+                const actualPin = lockedListPins[pinTarget.id];
                 if (actualPin && actualPin === pin) {
-                  await removeListPin(userCode, pinTargetList.id);
+                  await removeListPin(userCode, pinTarget.id);
                   return true;
                 }
                 return false;
               }
               return false;
             }}
+          />
+
+          {/* Share List / Parent Folder Dialog */}
+          <ShareListDialog
+            open={!!shareTarget}
+            onOpenChange={(open) => !open && setShareTarget(null)}
+            target={shareTarget}
+            existingShare={shareTarget ? sharedLinks[shareTarget.targetId] || null : null}
+            onEnsureShare={(t) =>
+              createOrGetShareLink(userCode, t.targetType, t.targetId, t.listId)
+            }
+            onRevokeShare={(targetId) => revokeShareLink(userCode, targetId)}
           />
         </div>
   );

@@ -24,7 +24,7 @@ export function AppShell({ children }: AppShellProps) {
     useUiStore();
 
   const { fetchTasks, subscribeRealtime: subTasks } = useTaskStore();
-  const { fetchLists, fetchItems, fetchListPins, subscribeRealtime: subLists } = useListStore();
+  const { fetchLists, fetchItems, fetchListPins, fetchListShares, subscribeRealtime: subLists } = useListStore();
   const { fetchHabits, fetchLogs, subscribeRealtime: subHabits, autoMarkMissedPastDays } =
     useHabitStore();
   const { initManageState } = useManageStore();
@@ -49,6 +49,7 @@ export function AppShell({ children }: AppShellProps) {
     fetchLists(user.code);
     fetchItems(user.code);
     fetchListPins(user.code);
+    fetchListShares(user.code);
     fetchHabits(user.code);
     fetchLogs(user.code).then(() => {
       autoMarkMissedPastDays(user.code);
@@ -66,6 +67,7 @@ export function AppShell({ children }: AppShellProps) {
         fetchLists(user.code);
         fetchItems(user.code);
         fetchListPins(user.code);
+        fetchListShares(user.code);
         fetchHabits(user.code);
         fetchLogs(user.code);
       }
@@ -102,6 +104,7 @@ export function AppShell({ children }: AppShellProps) {
     fetchLists,
     fetchItems,
     fetchListPins,
+    fetchListShares,
     fetchHabits,
     fetchLogs,
     autoMarkMissedPastDays,

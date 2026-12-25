@@ -36,6 +36,10 @@ export interface ListItemRowProps {
   expandedInlineIds?: Set<string>;
   onToggleInlineExpand?: (itemId: string) => void;
   onToggleSublistStyle?: (item: ListItem) => void;
+  isItemDirectlyLocked?: (itemId: string) => boolean;
+  hasItemPin?: (itemId: string) => boolean;
+  onLockItemAction?: (item: ListItem, action: "SET_PIN" | "UNLOCK" | "LOCK_NOW" | "REMOVE_PIN") => void;
+  onShareItem?: (item: ListItem) => void;
   renderInlineChildren?: (parentItem: ListItem) => React.ReactNode;
   onToggleCompletion: (itemId: string) => void;
   onDrillDown?: (item: ListItem) => void;
@@ -59,6 +63,10 @@ export function ListItemRow({
   expandedInlineIds,
   onToggleInlineExpand,
   onToggleSublistStyle,
+  isItemDirectlyLocked,
+  hasItemPin,
+  onLockItemAction,
+  onShareItem,
   renderInlineChildren,
   onToggleCompletion,
   onDrillDown,
@@ -133,6 +141,10 @@ export function ListItemRow({
         isExpanded={expandedInlineIds?.has(item.id) ?? false}
         onToggleExpand={onToggleInlineExpand}
         onToggleSublistStyle={onToggleSublistStyle}
+        isLocked={isItemDirectlyLocked?.(item.id) ?? false}
+        hasPin={hasItemPin?.(item.id) ?? false}
+        onLockAction={onLockItemAction}
+        onShareItem={onShareItem}
         renderInlineChildren={
           renderInlineChildren ? () => renderInlineChildren(item) : undefined
         }

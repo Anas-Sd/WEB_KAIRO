@@ -32,6 +32,10 @@ export interface InlineSublistBranchProps {
   onToggleInlineExpand: (itemId: string) => void;
   onToggleInlineCompleted: (parentId: string) => void;
   onToggleSublistStyle: (item: ListItem) => void;
+  isItemDirectlyLocked?: (itemId: string) => boolean;
+  hasItemPin?: (itemId: string) => boolean;
+  onLockItemAction?: (item: ListItem, action: "SET_PIN" | "UNLOCK" | "LOCK_NOW" | "REMOVE_PIN") => void;
+  onShareItem?: (item: ListItem) => void;
   onToggleSelect: (itemId: string) => void;
   onToggleCompletion: (itemId: string) => void;
   onQuickAdd: (parentId: string, title: string) => Promise<void>;
@@ -55,6 +59,10 @@ export function InlineSublistBranch({
   onToggleInlineExpand,
   onToggleInlineCompleted,
   onToggleSublistStyle,
+  isItemDirectlyLocked,
+  hasItemPin,
+  onLockItemAction,
+  onShareItem,
   onToggleSelect,
   onToggleCompletion,
   onQuickAdd,
@@ -118,6 +126,10 @@ export function InlineSublistBranch({
       onToggleInlineExpand={onToggleInlineExpand}
       onToggleInlineCompleted={onToggleInlineCompleted}
       onToggleSublistStyle={onToggleSublistStyle}
+      isItemDirectlyLocked={isItemDirectlyLocked}
+      hasItemPin={hasItemPin}
+      onLockItemAction={onLockItemAction}
+      onShareItem={onShareItem}
       onToggleSelect={onToggleSelect}
       onToggleCompletion={onToggleCompletion}
       onQuickAdd={onQuickAdd}
@@ -183,6 +195,10 @@ export function InlineSublistBranch({
                       expandedInlineIds={expandedInlineIds}
                       onToggleInlineExpand={onToggleInlineExpand}
                       onToggleSublistStyle={onToggleSublistStyle}
+                      isItemDirectlyLocked={isItemDirectlyLocked}
+                      hasItemPin={hasItemPin}
+                      onLockItemAction={onLockItemAction}
+                      onShareItem={onShareItem}
                       renderInlineChildren={renderNestedChildren}
                       onToggleCompletion={onToggleCompletion}
                       onDrillDown={onDrillDown}
@@ -230,6 +246,10 @@ export function InlineSublistBranch({
                       expandedInlineIds={expandedInlineIds}
                       onToggleInlineExpand={onToggleInlineExpand}
                       onToggleSublistStyle={onToggleSublistStyle}
+                      isItemDirectlyLocked={isItemDirectlyLocked}
+                      hasItemPin={hasItemPin}
+                      onLockItemAction={onLockItemAction}
+                      onShareItem={onShareItem}
                       renderInlineChildren={renderNestedChildren}
                       onToggleCompletion={onToggleCompletion}
                       onDrillDown={onDrillDown}
