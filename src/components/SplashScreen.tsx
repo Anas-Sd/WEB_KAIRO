@@ -24,15 +24,15 @@ interface SandParticle {
   color: string;
 }
 
-const DURATION_MS = 9600; // + 0.55s exit fade ≈ 10.15s total (< 10-12s)
-const K_START = 0.95;
-const K_DURATION = 3.05;
+const DURATION_MS = 6400; // + 0.45s exit fade ≈ 6.85s total (within 6-8s)
+const K_START = 0.65;
+const K_DURATION = 2.0;
 // Exact timestamp where easeInOutSine((t - K_START) / K_DURATION) reaches 0.60
 const HG_START = K_START + (Math.acos(1 - 2 * 0.6) / Math.PI) * K_DURATION;
-const HG_DURATION = 2.45;
+const HG_DURATION = 1.65;
 const SAND_APPEAR_START = HG_START + HG_DURATION;
-const SAND_FLOW_START = SAND_APPEAR_START + 0.12;
-const SAND_FLOW_DURATION = 3.55;
+const SAND_FLOW_START = SAND_APPEAR_START + 0.08;
+const SAND_FLOW_DURATION = 2.4;
 const SETTLE_START = SAND_FLOW_START + SAND_FLOW_DURATION;
 
 function clamp01(value: number): number {
@@ -315,7 +315,7 @@ export function SplashScreen() {
       ctx.clearRect(0, 0, size, size);
 
       // Master phase timeline
-      const dialProgress = easeOutCubic(elapsed / 1.35);
+      const dialProgress = easeOutCubic(elapsed / 0.95);
       const kProgress = easeInOutSine((elapsed - K_START) / K_DURATION);
 
       // Stage 2 strictly starts once K outline hits 60%
@@ -327,14 +327,14 @@ export function SplashScreen() {
       // Stage 3 strictly starts once Hourglass outline reaches 100%
       const hgComplete = hgProgress >= 0.999;
       const sandAppear = hgComplete
-        ? easeOutCubic((elapsed - SAND_APPEAR_START) / 0.24)
+        ? easeOutCubic((elapsed - SAND_APPEAR_START) / 0.18)
         : 0;
       const sandFlow = hgComplete
         ? easeInOutSine((elapsed - SAND_FLOW_START) / SAND_FLOW_DURATION)
         : 0;
       const settleProgress =
         elapsed >= SETTLE_START
-          ? clamp01((elapsed - SETTLE_START) / 0.75)
+          ? clamp01((elapsed - SETTLE_START) / 0.49)
           : 0;
 
       // -----------------------------------------------------------
@@ -871,7 +871,7 @@ export function SplashScreen() {
           key="kairo-kinetic-splash"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.55, ease: "easeInOut" }}
+          transition={{ duration: 0.45, ease: "easeInOut" }}
           className="fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[#09090B] select-none cursor-pointer"
           onClick={() => setIsVisible(false)}
           title="Click anywhere to skip"
@@ -883,7 +883,7 @@ export function SplashScreen() {
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 1.5, duration: 0.9, ease: "easeOut" }}
+            transition={{ delay: 0.9, duration: 0.65, ease: "easeOut" }}
             className="mt-2 text-center"
           >
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-[0.45em] text-white pl-[0.45em]">
@@ -898,7 +898,7 @@ export function SplashScreen() {
             <motion.div
               initial={{ width: "0%" }}
               animate={{ width: "100%" }}
-              transition={{ duration: 9.5, ease: "linear" }}
+              transition={{ duration: 6.3, ease: "linear" }}
               className="h-full bg-gradient-to-r from-[#34F5A8] via-[#A855F7] to-[#DDD6FE] shadow-[0_0_12px_rgba(168,85,247,0.8)]"
             />
           </div>
@@ -906,7 +906,7 @@ export function SplashScreen() {
           <motion.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 0.38 }}
-            transition={{ delay: 2.2, duration: 0.8 }}
+            transition={{ delay: 1.4, duration: 0.6 }}
             className="mt-3 text-[10px] tracking-[0.26em] text-zinc-400 uppercase"
           >
             Tap anywhere to skip
