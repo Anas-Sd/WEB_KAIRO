@@ -17,7 +17,7 @@ import {
   verticalListSortingStrategy,
   arrayMove,
 } from "@dnd-kit/sortable";
-import { ListItem } from "@/types";
+import { GotoTarget, ListItem } from "@/types";
 import { ListItemRow } from "./ListItemTree";
 import { SortableListItemRow } from "./SortableListItemRow";
 
@@ -48,6 +48,8 @@ export interface InlineSublistBranchProps {
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
   onDuplicateItem?: (item: ListItem) => void;
+  onOpenGoto?: (item: ListItem) => void;
+  onJumpGoto?: (goto: GotoTarget) => void;
   onDeleteItem: (item: ListItem) => void;
 }
 
@@ -78,6 +80,8 @@ export function InlineSublistBranch({
   onAdjustParent,
   onCopyItem,
   onDuplicateItem,
+  onOpenGoto,
+  onJumpGoto,
   onDeleteItem,
 }: InlineSublistBranchProps) {
   const [quickTitle, setQuickTitle] = useState("");
@@ -148,6 +152,8 @@ export function InlineSublistBranch({
       onAdjustParent={onAdjustParent}
       onCopyItem={onCopyItem}
       onDuplicateItem={onDuplicateItem}
+      onOpenGoto={onOpenGoto}
+      onJumpGoto={onJumpGoto}
       onDeleteItem={onDeleteItem}
     />
   );
@@ -217,6 +223,8 @@ export function InlineSublistBranch({
                       onAdjustParent={onAdjustParent}
                       onCopyItem={onCopyItem}
                       onDuplicateItem={onDuplicateItem}
+                      onOpenGoto={onOpenGoto}
+                      onJumpGoto={onJumpGoto}
                       onDeleteItem={onDeleteItem}
                     />
                   ))}
@@ -290,6 +298,8 @@ export function InlineSublistBranch({
                         onAdjustParent={onAdjustParent}
                         onCopyItem={onCopyItem}
                         onDuplicateItem={onDuplicateItem}
+                        onOpenGoto={onOpenGoto}
+                        onJumpGoto={onJumpGoto}
                         onDeleteItem={onDeleteItem}
                       />
                     ))}

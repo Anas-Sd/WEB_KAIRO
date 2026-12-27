@@ -11,6 +11,7 @@ import {
   FolderTree,
   Copy,
   CopyPlus,
+  CornerUpRight,
   Trash2,
   GripVertical,
   Image as ImageIcon,
@@ -23,9 +24,10 @@ import {
   Share2,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ListItem } from "@/types";
+import { GotoTarget, ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
 import { CopyButton } from "./CopyButton";
+import { GotoQuickButton } from "./GotoQuickButton";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
 import { processImageFiles } from "@/lib/imageUtils";
@@ -56,6 +58,8 @@ export interface ParentListItemCardProps {
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
   onDuplicateItem?: (item: ListItem) => void;
+  onOpenGoto?: (item: ListItem) => void;
+  onJumpGoto?: (goto: GotoTarget) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -86,6 +90,8 @@ export function ParentListItemCard({
   onAdjustParent,
   onCopyItem,
   onDuplicateItem,
+  onOpenGoto,
+  onJumpGoto,
   onDeleteItem,
   dragHandleProps,
 }: ParentListItemCardProps) {
@@ -306,18 +312,12 @@ export function ParentListItemCard({
             </button>
           )}
           <CopyButton text={item.title} label="Copy item title" />
-          {onDuplicateItem && !isLocked && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDuplicateItem(item);
-              }}
-              className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
-              title="Duplicate item below"
-            >
-              <CopyPlus className="w-3.5 h-3.5" />
-            </button>
+          {!isLocked && onJumpGoto && (
+            <GotoQuickButton
+              gotos={item.gotos}
+              onJump={onJumpGoto}
+              onManage={onOpenGoto ? () => onOpenGoto(item) : undefined}
+            />
           )}
           <input
             ref={fileInputRef}
@@ -438,6 +438,15 @@ export function ParentListItemCard({
                   >
                     <CopyPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
                     <span>Duplicate</span>
+                  </DropdownMenu.Item>
+                )}
+                {onOpenGoto && !isLocked && (
+                  <DropdownMenu.Item
+                    onClick={() => onOpenGoto(item)}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none transition-colors"
+                  >
+                    <CornerUpRight className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Goto{item.gotos && item.gotos.length > 0 ? ` (${item.gotos.length})` : ""}</span>
                   </DropdownMenu.Item>
                 )}
                 <DropdownMenu.Item

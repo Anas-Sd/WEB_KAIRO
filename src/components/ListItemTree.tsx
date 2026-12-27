@@ -13,15 +13,17 @@ import {
   FolderTree,
   Copy,
   CopyPlus,
+  CornerUpRight,
   Trash2,
   GripVertical,
   Image as ImageIcon,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ListItem } from "@/types";
+import { GotoTarget, ListItem } from "@/types";
 import { renderListIcon } from "./ListIconPicker";
 import { ParentListItemCard } from "./ParentListItemCard";
 import { CopyButton } from "./CopyButton";
+import { GotoQuickButton } from "./GotoQuickButton";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
 import { processImageFiles } from "@/lib/imageUtils";
@@ -51,6 +53,8 @@ export interface ListItemRowProps {
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
   onDuplicateItem?: (item: ListItem) => void;
+  onOpenGoto?: (item: ListItem) => void;
+  onJumpGoto?: (goto: GotoTarget) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -80,6 +84,8 @@ export function ListItemRow({
   onAdjustParent,
   onCopyItem,
   onDuplicateItem,
+  onOpenGoto,
+  onJumpGoto,
   onDeleteItem,
   dragHandleProps,
 }: ListItemRowProps) {
@@ -162,6 +168,8 @@ export function ListItemRow({
         onAdjustParent={onAdjustParent}
         onCopyItem={onCopyItem}
         onDuplicateItem={onDuplicateItem}
+        onOpenGoto={onOpenGoto}
+        onJumpGoto={onJumpGoto}
         onDeleteItem={onDeleteItem}
         dragHandleProps={dragHandleProps}
       />
@@ -319,18 +327,12 @@ export function ListItemRow({
         />
 
         <CopyButton text={item.title} label="Copy item title" />
-        {onDuplicateItem && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDuplicateItem(item);
-            }}
-            className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
-            title="Duplicate item below"
-          >
-            <CopyPlus className="w-3.5 h-3.5" />
-          </button>
+        {onJumpGoto && (
+          <GotoQuickButton
+            gotos={item.gotos}
+            onJump={onJumpGoto}
+            onManage={onOpenGoto ? () => onOpenGoto(item) : undefined}
+          />
         )}
 
         {/* 3-dots Menu */}
@@ -409,6 +411,16 @@ export function ListItemRow({
                 >
                   <CopyPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
                   <span>Duplicate</span>
+                </DropdownMenu.Item>
+              )}
+
+              {onOpenGoto && (
+                <DropdownMenu.Item
+                  onClick={() => onOpenGoto(item)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none"
+                >
+                  <CornerUpRight className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>Goto{item.gotos && item.gotos.length > 0 ? ` (${item.gotos.length})` : ""}</span>
                 </DropdownMenu.Item>
               )}
 

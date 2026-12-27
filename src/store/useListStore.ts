@@ -5,6 +5,7 @@ import {
   ListItem,
   ListItemDto,
   ListItemLog,
+  GotoTarget,
   SublistStyle,
   ListShareRecord,
   ShareTargetType,
@@ -106,6 +107,7 @@ interface ListStoreState {
   ) => Promise<void>;
   insertItemsBatch: (items: ListItem[]) => Promise<void>;
   updateItem: (userCode: string, itemId: string, patch: Partial<ListItem>) => Promise<void>;
+  updateItemGotos: (userCode: string, itemId: string, gotos: GotoTarget[]) => Promise<void>;
   toggleItemCompletion: (userCode: string, itemId: string) => Promise<void>;
   deleteItem: (userCode: string, itemId: string, cascade: boolean) => Promise<void>;
   batchDeleteItems: (userCode: string, itemIds: string[]) => Promise<void>;
@@ -190,7 +192,7 @@ function listDomainToDto(list: TaskList): TaskListDto {
 }
 
 function dtoItemToDomain(dto: ListItemDto): ListItem {
-  const { notes, images, sublistStyle, logs } = parseItemMetadata(dto.notes);
+  const { notes, images, sublistStyle, logs, gotos } = parseItemMetadata(dto.notes);
   return {
     id: dto.id,
     userCode: dto.user_code,
@@ -209,6 +211,7 @@ function dtoItemToDomain(dto: ListItemDto): ListItem {
     updatedAt: dto.updated_at ?? Date.now(),
     images: images,
     logs,
+    gotos,
   };
 }
 
@@ -220,7 +223,7 @@ function itemDomainToDto(item: ListItem): ListItemDto {
     parent_id: item.parentId,
     title: item.title,
     icon_name: item.iconName,
-    notes: serializeItemMetadata(item.notes, item.images, item.sublistStyle, item.logs),
+    notes: serializeItemMetadata(item.notes, item.images, item.sublistStyle, item.logs, item.gotos),
     target_date: item.targetDate,
     target_date_millis: item.targetDateMillis,
     is_completed: item.isCompleted,
@@ -1612,6 +1615,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }
   },
 
+  updateItemGotos: async (userCode: string, itemId: string, gotos: GotoTarget[]) => {
+    await get().updateItem(userCode, itemId, { gotos });
+  },
+
   toggleItemCompletion: async (userCode: string, itemId: string) => {
     const all = get().items;
     const target = all.find((i) => i.id === itemId);
@@ -1928,7 +1935,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         .from("list_items")
         .update({
           parent_id: c.parentId,
-          notes: serializeItemMetadata(c.notes, c.images, c.sublistStyle, c.logs),
+          notes: serializeItemMetadata(c.notes, c.images, c.sublistStyle, c.logs, c.gotos),
           updated_at: now,
         })
         .eq("id", c.id);
@@ -1942,7 +1949,8 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           updatedTarget.notes,
           updatedTarget.images,
           updatedTarget.sublistStyle,
-          updatedTarget.logs
+          updatedTarget.logs,
+          updatedTarget.gotos
         ),
         updated_at: now,
       })
@@ -1994,7 +2002,8 @@ export const useListStore = create<ListStoreState>((set, get) => ({
             updated.notes,
             updated.images,
             updated.sublistStyle,
-            updated.logs
+            updated.logs,
+            updated.gotos
           ),
           updated_at: now,
         })
@@ -2062,7 +2071,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .update({
         title: updatedItem.title,
         icon_name: updatedItem.iconName,
-        notes: serializeItemMetadata(updatedItem.notes, updatedItem.images, updatedItem.sublistStyle, updatedItem.logs),
+        notes: serializeItemMetadata(updatedItem.notes, updatedItem.images, updatedItem.sublistStyle, updatedItem.logs, updatedItem.gotos),
         updated_at: now,
       })
       .eq("id", itemId);
@@ -2235,7 +2244,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           .update({
             list_id: itm.listId,
             parent_id: itm.parentId,
-            notes: serializeItemMetadata(itm.notes, itm.images, itm.sublistStyle, itm.logs),
+            notes: serializeItemMetadata(itm.notes, itm.images, itm.sublistStyle, itm.logs, itm.gotos),
             updated_at: now,
           })
           .eq("id", itm.id)
@@ -2526,7 +2535,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         .update({
           list_id: m.listId,
           parent_id: m.parentId,
-          notes: serializeItemMetadata(m.notes, m.images, m.sublistStyle, m.logs),
+          notes: serializeItemMetadata(m.notes, m.images, m.sublistStyle, m.logs, m.gotos),
           updated_at: now,
         })
         .eq("id", m.id);

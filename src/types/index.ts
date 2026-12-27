@@ -117,6 +117,15 @@ export interface ListShareRecord {
   createdAt: number;
 }
 
+export type GotoTargetType = "LIST" | "ITEM";
+
+export interface GotoTarget {
+  id: string;
+  type: GotoTargetType;
+  targetId: string;
+  listId: string;
+}
+
 export interface ListItem {
   id: string;
   userCode: string;
@@ -135,6 +144,7 @@ export interface ListItem {
   updatedAt: number;
   images?: string[];
   logs?: ListItemLog[];
+  gotos?: GotoTarget[];
 }
 
 export interface ListItemDto {

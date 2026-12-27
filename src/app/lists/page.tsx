@@ -19,6 +19,7 @@ import {
   Edit2,
   Copy,
   CopyPlus,
+  CornerUpRight,
   Info,
   Trash2,
 } from "lucide-react";
@@ -66,11 +67,13 @@ import {
 } from "@/components/ListItemDialogs";
 import { PinDialog, PinDialogMode } from "@/components/PinDialog";
 import { ShareListDialog, ShareTargetInfo } from "@/components/ShareListDialog";
+import { GotoQuickButton } from "@/components/GotoQuickButton";
+import { GotoManagerDialog } from "@/components/GotoManagerDialog";
 import { Lock, Unlock, Share2 } from "lucide-react";
 
 import { useAuthStore } from "@/store/useAuthStore";
 import { useListStore } from "@/store/useListStore";
-import { TaskList, ListItem, SublistStyle } from "@/types";
+import { TaskList, ListItem, SublistStyle, GotoTarget } from "@/types";
 
 // Sortable List Card Wrapper for drag-and-drop reordering
 function SortableListCard(props: React.ComponentProps<typeof ListCard>) {
@@ -99,6 +102,8 @@ function SearchItemRow({
   onShowDetails,
   onCopyItem,
   onDuplicateItem,
+  onOpenGoto,
+  onJumpGoto,
   onAdjustParent,
   isSelectionMode = false,
   isSelected = false,
@@ -111,6 +116,8 @@ function SearchItemRow({
   onShowDetails?: () => void;
   onCopyItem?: () => void;
   onDuplicateItem?: () => void;
+  onOpenGoto?: () => void;
+  onJumpGoto?: (goto: GotoTarget) => void;
   onAdjustParent?: () => void;
   isSelectionMode?: boolean;
   isSelected?: boolean;
@@ -214,17 +221,14 @@ function SearchItemRow({
       </div>
       <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
         <CopyButton text={item.title} label="Copy item title" />
-        {onDuplicateItem && (
-          <button
-            type="button"
-            onClick={onDuplicateItem}
-            className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
-            title="Duplicate item below"
-          >
-            <CopyPlus className="w-3.5 h-3.5" />
-          </button>
+        {onJumpGoto && (
+          <GotoQuickButton
+            gotos={item.gotos}
+            onJump={onJumpGoto}
+            onManage={onOpenGoto}
+          />
         )}
-        {(onShowDetails || onCopyItem || onDuplicateItem || onAdjustParent) && (
+        {(onShowDetails || onCopyItem || onDuplicateItem || onOpenGoto || onAdjustParent) && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
@@ -277,6 +281,15 @@ function SearchItemRow({
                     <span>Duplicate</span>
                   </DropdownMenu.Item>
                 )}
+                {onOpenGoto && (
+                  <DropdownMenu.Item
+                    onClick={onOpenGoto}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none"
+                  >
+                    <CornerUpRight className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Goto{item.gotos && item.gotos.length > 0 ? ` (${item.gotos.length})` : ""}</span>
+                  </DropdownMenu.Item>
+                )}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -323,6 +336,7 @@ export default function ListsPage() {
     createItem,
     createMultipleItems,
     updateItem,
+    updateItemGotos,
     toggleItemCompletion,
     deleteItem,
     batchDeleteItems,
@@ -345,6 +359,7 @@ export default function ListsPage() {
     lockAllInList,
     isListLocked,
     isItemDirectlyLocked,
+    isItemOrAncestorLocked,
     getFirstLockedTargetForItem,
     sharedLinks,
     createOrGetShareLink,
@@ -388,6 +403,7 @@ export default function ListsPage() {
   const [itemForAdjustParent, setItemForAdjustParent] = useState<ListItem | null>(null);
   const [batchItemsToAdjust, setBatchItemsToAdjust] = useState<ListItem[] | null>(null);
   const [batchItemsToCopy, setBatchItemsToCopy] = useState<ListItem[] | null>(null);
+  const [itemForGoto, setItemForGoto] = useState<ListItem | null>(null);
   const [itemToDelete, setItemToDelete] = useState<ListItem | null>(null);
 
   // Breadcrumb navigation stack for infinite hierarchy drill-down
@@ -559,6 +575,43 @@ export default function ListsPage() {
       setItemSearchQuery,
       setSelectedListId,
     ]
+  );
+
+  const handleJumpToGoto = useCallback(
+    (goto: GotoTarget) => {
+      if (goto.type === "LIST") {
+        const targetList = lists.find((l) => l.id === goto.targetId);
+        if (!targetList) return;
+        setSearchQuery("");
+        setItemSearchQuery("");
+        pendingBreadcrumbsRef.current = [];
+        if (isListLocked(targetList.id)) {
+          setPinTarget({
+            type: "LIST",
+            id: targetList.id,
+            title: targetList.name,
+            listId: targetList.id,
+            openListOnUnlock: selectedListId !== targetList.id,
+          });
+          setPinDialogMode("UNLOCK_TEMPORARY");
+          setPinDialogOpen(true);
+          return;
+        }
+        if (selectedListId === targetList.id) {
+          setItemBreadcrumbs([]);
+          pendingBreadcrumbsRef.current = null;
+        } else {
+          setSelectedListId(targetList.id);
+        }
+        return;
+      }
+
+      const targetItem = items.find((i) => i.id === goto.targetId);
+      if (targetItem) {
+        navigateToItem(targetItem);
+      }
+    },
+    [lists, items, selectedListId, isListLocked, navigateToItem, setSearchQuery, setItemSearchQuery, setSelectedListId]
   );
 
   // Filtered lists and global items for overview (never expose items inside locked lists or locked folders)
@@ -922,6 +975,8 @@ export default function ListsPage() {
         onAdjustParent={setItemForAdjustParent}
         onCopyItem={(it) => setBatchItemsToCopy([it])}
         onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
+        onOpenGoto={setItemForGoto}
+        onJumpGoto={handleJumpToGoto}
         onDeleteItem={setItemToDelete}
       />
     ),
@@ -946,6 +1001,7 @@ export default function ListsPage() {
       selectedListId,
       createItem,
       duplicateItem,
+      handleJumpToGoto,
       reorderItems,
     ]
   );
@@ -1279,6 +1335,8 @@ export default function ListsPage() {
                                     onAdjustParent={() => setItemForAdjustParent(item)}
                                     onCopyItem={() => setBatchItemsToCopy([item])}
                                     onDuplicateItem={() => duplicateItem(userCode, item.id)}
+                                    onOpenGoto={() => setItemForGoto(item)}
+                                    onJumpGoto={handleJumpToGoto}
                                     isSelectionMode={isSelectionMode}
                                     isSelected={selectedItemIds.has(item.id)}
                                     onToggleSelect={() => toggleSelectItem(item.id)}
@@ -1350,6 +1408,8 @@ export default function ListsPage() {
                                         onAdjustParent={() => setItemForAdjustParent(item)}
                                         onCopyItem={() => setBatchItemsToCopy([item])}
                                         onDuplicateItem={() => duplicateItem(userCode, item.id)}
+                                        onOpenGoto={() => setItemForGoto(item)}
+                                        onJumpGoto={handleJumpToGoto}
                                         isSelectionMode={isSelectionMode}
                                         isSelected={selectedItemIds.has(item.id)}
                                         onToggleSelect={() => toggleSelectItem(item.id)}
@@ -2015,6 +2075,8 @@ export default function ListsPage() {
                                 onAdjustParent={setItemForAdjustParent}
                                 onCopyItem={(it) => setBatchItemsToCopy([it])}
                                 onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
+                                onOpenGoto={setItemForGoto}
+                                onJumpGoto={handleJumpToGoto}
                                 onDeleteItem={setItemToDelete}
                               />
                             ))}
@@ -2129,6 +2191,8 @@ export default function ListsPage() {
                                   onAdjustParent={setItemForAdjustParent}
                                   onCopyItem={(it) => setBatchItemsToCopy([it])}
                                   onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
+                                  onOpenGoto={setItemForGoto}
+                                  onJumpGoto={handleJumpToGoto}
                                   onDeleteItem={setItemToDelete}
                                 />
                               ))}
@@ -2482,6 +2546,22 @@ export default function ListsPage() {
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
+
+          {/* Goto Locations Picker Dialog */}
+          <GotoManagerDialog
+            open={!!itemForGoto}
+            onOpenChange={(open) => !open && setItemForGoto(null)}
+            item={itemForGoto ? items.find((i) => i.id === itemForGoto.id) || itemForGoto : null}
+            allLists={lists}
+            allItems={items}
+            isListLocked={isListLocked}
+            isItemOrAncestorLocked={isItemOrAncestorLocked}
+            onSave={async (gotos) => {
+              if (itemForGoto) {
+                await updateItemGotos(userCode, itemForGoto.id, gotos);
+              }
+            }}
+          />
 
           {/* Delete Item Dialog */}
           <DeleteItemDialog
