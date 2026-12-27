@@ -2556,6 +2556,10 @@ export default function ListsPage() {
             allItems={items}
             isListLocked={isListLocked}
             isItemOrAncestorLocked={isItemOrAncestorLocked}
+            onCreateRootList={(name) => createList(userCode, name, "list")}
+            onCreateItemInScope={(listId, parentId, title) =>
+              createItem(userCode, listId, title, parentId)
+            }
             onSave={async (gotos) => {
               if (itemForGoto) {
                 await updateItemGotos(userCode, itemForGoto.id, gotos);
