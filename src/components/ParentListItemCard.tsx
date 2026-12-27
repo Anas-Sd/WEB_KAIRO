@@ -10,6 +10,7 @@ import {
   PlusCircle,
   FolderTree,
   Copy,
+  CopyPlus,
   Trash2,
   GripVertical,
   Image as ImageIcon,
@@ -54,6 +55,7 @@ export interface ParentListItemCardProps {
   onAddSubtasks: (item: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
+  onDuplicateItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -83,6 +85,7 @@ export function ParentListItemCard({
   onAddSubtasks,
   onAdjustParent,
   onCopyItem,
+  onDuplicateItem,
   onDeleteItem,
   dragHandleProps,
 }: ParentListItemCardProps) {
@@ -303,6 +306,19 @@ export function ParentListItemCard({
             </button>
           )}
           <CopyButton text={item.title} label="Copy item title" />
+          {onDuplicateItem && !isLocked && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDuplicateItem(item);
+              }}
+              className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
+              title="Duplicate item below"
+            >
+              <CopyPlus className="w-3.5 h-3.5" />
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -413,6 +429,15 @@ export function ParentListItemCard({
                   >
                     <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
                     <span>Copy to...</span>
+                  </DropdownMenu.Item>
+                )}
+                {onDuplicateItem && !isLocked && (
+                  <DropdownMenu.Item
+                    onClick={() => onDuplicateItem(item)}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#A78BFA] rounded-lg cursor-pointer outline-none transition-colors"
+                  >
+                    <CopyPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
+                    <span>Duplicate</span>
                   </DropdownMenu.Item>
                 )}
                 <DropdownMenu.Item

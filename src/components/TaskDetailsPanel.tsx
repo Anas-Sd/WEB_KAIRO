@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Task } from "@/types";
 import { formatRemainingTime, getTaskAlarmTargetMillis, formatDisplayDate, calculateNextRepeatDueDate } from "@/lib/dateUtils";
+import { processImageFiles } from "@/lib/imageUtils";
 import { useTaskStore } from "@/store/useTaskStore";
 import { useAuthStore } from "@/store/useAuthStore";
 
@@ -35,7 +36,7 @@ interface TaskDetailsPanelProps {
 }
 
 export function TaskDetailsPanel({
-  task,
+  task: taskProp,
   isOpen,
   onClose,
   onEdit,
@@ -48,6 +49,7 @@ export function TaskDetailsPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { tasks, attachImagesToTask, removeTaskImage } = useTaskStore();
   const userCode = useAuthStore((s) => s.user?.code || "");
+  const task = taskProp ? tasks.find((t) => t.id === taskProp.id) || taskProp : null;
 
   const recurrenceSnapshots = React.useMemo(() => {
     if (!task) return [];
@@ -58,17 +60,13 @@ export function TaskDetailsPanel({
   const isRepeating = !!task?.repeatType && task?.repeatType !== "NONE";
 
   const handleAttachImages = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length || !task) return;
+    const files = e.target.files;
+    if (!files || files.length === 0 || !task) return;
+    const processed = await processImageFiles(files);
     e.target.value = "";
-    const toBase64 = (f: File) => new Promise<string>((res, rej) => {
-      const reader = new FileReader();
-      reader.onload = () => res(reader.result as string);
-      reader.onerror = rej;
-      reader.readAsDataURL(f);
-    });
-    const base64s = await Promise.all(files.map(toBase64));
-    await attachImagesToTask(userCode, task.id, base64s);
+    if (processed.length > 0 && userCode) {
+      await attachImagesToTask(userCode, task.id, processed);
+    }
   }, [task, userCode, attachImagesToTask]);
 
   if (!isOpen || !task) return null;

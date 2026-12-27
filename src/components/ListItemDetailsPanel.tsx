@@ -41,7 +41,7 @@ interface ListItemDetailsPanelProps {
 }
 
 export function ListItemDetailsPanel({
-  item,
+  item: itemProp,
   isOpen,
   onClose,
   listName,
@@ -54,8 +54,9 @@ export function ListItemDetailsPanel({
 }: ListItemDetailsPanelProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const userCode = useAuthStore((s) => s.user?.code) || item?.userCode || "";
-  const { attachImagesToItem, removeImageFromItem } = useListStore();
+  const userCode = useAuthStore((s) => s.user?.code) || itemProp?.userCode || "";
+  const { items, attachImagesToItem, removeImageFromItem } = useListStore();
+  const item = itemProp ? items.find((i) => i.id === itemProp.id) || itemProp : null;
 
   if (!isOpen || !item) return null;
 

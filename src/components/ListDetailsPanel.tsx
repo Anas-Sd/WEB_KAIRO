@@ -33,7 +33,7 @@ interface ListDetailsPanelProps {
 }
 
 export function ListDetailsPanel({
-  list,
+  list: listProp,
   isOpen,
   onClose,
   stats,
@@ -44,8 +44,16 @@ export function ListDetailsPanel({
 }: ListDetailsPanelProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const userCode = useAuthStore((s) => s.user?.code) || list?.userCode || "";
-  const { attachImagesToList, removeImageFromList } = useListStore();
+  const userCode = useAuthStore((s) => s.user?.code) || listProp?.userCode || "";
+  const { lists, listImages, attachImagesToList, removeImageFromList } = useListStore();
+
+  const liveList = listProp ? lists.find((l) => l.id === listProp.id) || listProp : null;
+  const resolvedImages = liveList
+    ? liveList.images && liveList.images.length > 0
+      ? liveList.images
+      : listImages[liveList.id] || []
+    : [];
+  const list = liveList ? { ...liveList, images: resolvedImages } : null;
 
   if (!isOpen || !list) return null;
 

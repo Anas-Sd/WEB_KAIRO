@@ -135,6 +135,7 @@ interface ListStoreState {
     newParentId: string | null,
     copySubtasks: boolean
   ) => Promise<void>;
+  duplicateItem: (userCode: string, itemId: string) => Promise<ListItem | null>;
   convertItemToStandaloneList: (
     userCode: string,
     itemId: string
@@ -276,6 +277,38 @@ export function getItemDescendantIds(itemId: string, allItems: ListItem[]): Set<
   return result;
 }
 
+export function sortListsByRecent(lists: TaskList[]): TaskList[] {
+  return [...lists].sort((a, b) => {
+    const diff = (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    if (diff !== 0) return diff;
+    return (a.position ?? 0) - (b.position ?? 0);
+  });
+}
+
+function withBumpedLists(lists: TaskList[], listIds: string[], ts: number): TaskList[] {
+  const idSet = new Set(listIds.filter(Boolean));
+  if (idSet.size === 0) return lists;
+  return sortListsByRecent(
+    lists.map((l) => (idSet.has(l.id) ? { ...l, updatedAt: Math.max(l.updatedAt || 0, ts) } : l))
+  );
+}
+
+async function persistTouchLists(listIds: string[], ts: number): Promise<void> {
+  const uniqueIds = Array.from(new Set(listIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+  await Promise.all(
+    uniqueIds.map((listId) =>
+      supabase
+        .from("task_lists")
+        .update({ updated_at: ts })
+        .eq("id", listId)
+        .then(({ error }) => {
+          if (error) console.error("Failed to bump list updated_at:", error);
+        })
+    )
+  );
+}
+
 let listsInFlight: Promise<void> | null = null;
 let listsLastFetchedAt = 0;
 let listsLastUserCode = "";
@@ -364,11 +397,15 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     if (typeof window !== "undefined") {
       localStorage.setItem(`kairo_list_images_${userCode}`, JSON.stringify(current));
     }
+    const now = Date.now();
     set((state) => ({
-      lists: state.lists.map((l) => (l.id === listId ? { ...l, images } : l)),
+      lists: sortListsByRecent(
+        state.lists.map((l) => (l.id === listId ? { ...l, images, updatedAt: now } : l))
+      ),
     }));
 
     try {
+      await persistTouchLists([listId], now);
       const configId = `sys_kairo_list_images_${userCode}`;
       const payload = {
         id: configId,
@@ -379,7 +416,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         due_time: "12:00",
         section: "TODAY",
         is_completed: false,
-        updated_at: Date.now(),
+        updated_at: now,
       };
       await supabase.from("tasks").upsert(payload, { onConflict: "id" });
     } catch (e) {
@@ -778,10 +815,12 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           }
         }
         const allListImages = get().listImages;
-        const finalLists = mergedLists.map((l) => ({
-          ...l,
-          images: l.images && l.images.length > 0 ? l.images : (allListImages[l.id] || []),
-        }));
+        const finalLists = sortListsByRecent(
+          mergedLists.map((l) => ({
+            ...l,
+            images: l.images && l.images.length > 0 ? l.images : (allListImages[l.id] || []),
+          }))
+        );
         listsLastFetchedAt = Date.now();
         set({ lists: finalLists, isLoading: false });
         // Also fetch latest cloud list images
@@ -875,7 +914,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           if (payload.eventType === "INSERT") {
             const newList = dtoListToDomain(payload.new as TaskListDto);
             if (!current.some((l) => l.id === newList.id)) {
-              set({ lists: [...current, newList] });
+              set({ lists: sortListsByRecent([...current, newList]) });
             }
           } else if (payload.eventType === "UPDATE") {
             const updated = dtoListToDomain(payload.new as TaskListDto);
@@ -883,7 +922,8 @@ export const useListStore = create<ListStoreState>((set, get) => ({
             if (existing && (existing.updatedAt || 0) > (updated.updatedAt || 0)) {
               return;
             }
-            set({ lists: current.map((l) => (l.id === updated.id ? updated : l)) });
+            const nextList = existing?.images ? { ...updated, images: existing.images } : updated;
+            set({ lists: sortListsByRecent(current.map((l) => (l.id === updated.id ? nextList : l))) });
           } else if (payload.eventType === "DELETE") {
             const deletedId = (payload.old as { id: string })?.id;
             if (deletedId) {
@@ -980,11 +1020,44 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       )
       .subscribe();
 
+    const imagesChannel = supabase
+      .channel(`realtime:sys_list_images:${userCode}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "tasks",
+          filter: `id=eq.sys_kairo_list_images_${userCode}`,
+        },
+        (payload) => {
+          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
+            const row = payload.new as { notes?: string };
+            if (row && row.notes) {
+              try {
+                const parsed = JSON.parse(row.notes) as Record<string, string[]>;
+                if (parsed && typeof parsed === "object") {
+                  set((state) => ({
+                    listImages: parsed,
+                    lists: state.lists.map((l) => ({
+                      ...l,
+                      images: parsed[l.id] || l.images || [],
+                    })),
+                  }));
+                }
+              } catch {}
+            }
+          }
+        }
+      )
+      .subscribe();
+
     return () => {
       supabase.removeChannel(listChannel);
       supabase.removeChannel(itemChannel);
       supabase.removeChannel(pinsChannel);
       supabase.removeChannel(sharesChannel);
+      supabase.removeChannel(imagesChannel);
     };
   },
 
@@ -1004,7 +1077,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       images: listImages,
     };
 
-    set((state) => ({ lists: [...state.lists, newList] }));
+    set((state) => ({ lists: sortListsByRecent([newList, ...state.lists]) }));
 
     await supabase.from("task_lists").insert(listDomainToDto(newList));
 
@@ -1020,8 +1093,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     const now = Date.now();
 
     set((state) => ({
-      lists: state.lists.map((l) =>
-        l.id === id ? { ...l, name: trimmed, iconName, updatedAt: now, ...(images !== undefined ? { images } : {}) } : l
+      lists: sortListsByRecent(
+        state.lists.map((l) =>
+          l.id === id ? { ...l, name: trimmed, iconName, updatedAt: now, ...(images !== undefined ? { images } : {}) } : l
+        )
       ),
     }));
 
@@ -1036,18 +1111,60 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   },
 
   deleteList: async (userCode: string, id: string) => {
+    if (get().isListLocked(id)) return;
+    const nextImages = { ...get().listImages };
+    delete nextImages[id];
+    const nextPins = { ...get().lockedListPins };
+    const hadPin = id in nextPins;
+    if (hadPin) delete nextPins[id];
+    const nextShares = { ...get().sharedLinks };
+    const hadShare = id in nextShares;
+    if (hadShare) delete nextShares[id];
+
     set((state) => ({
       lists: state.lists.filter((l) => l.id !== id),
       items: state.items.filter((i) => i.listId !== id),
       selectedListId: state.selectedListId === id ? null : state.selectedListId,
+      listImages: nextImages,
+      lockedListPins: nextPins,
+      sharedLinks: nextShares,
     }));
 
-    await supabase.from("list_items").delete().eq("list_id", id);
-    await supabase.from("task_lists").delete().eq("id", id);
+    if (typeof window !== "undefined" && userCode) {
+      localStorage.setItem(`kairo_list_images_${userCode}`, JSON.stringify(nextImages));
+    }
+    if (hadPin) {
+      await get().removeListPin(userCode, id);
+    }
+    if (hadShare) {
+      await get().revokeShareLink(userCode, id);
+    }
+
+    // Clear self-referencing parent_id FK first so parent/child rows never block deletion
+    await supabase.from("list_items").update({ parent_id: null }).eq("list_id", id);
+    const { error: itemsErr } = await supabase.from("list_items").delete().eq("list_id", id);
+    if (itemsErr) {
+      console.error("Failed to delete list_items for list:", id, itemsErr);
+    }
+    const { error: listErr } = await supabase.from("task_lists").delete().eq("id", id);
+    if (listErr) {
+      console.error("Failed to delete task_list:", id, listErr);
+    }
   },
 
   batchDeleteLists: async (userCode: string, listIds: string[]) => {
-    const setIds = new Set(listIds);
+    const deletableIds = listIds.filter((id) => !get().isListLocked(id));
+    if (deletableIds.length === 0) return;
+    const setIds = new Set(deletableIds);
+    const nextImages = { ...get().listImages };
+    const removedPinIds: string[] = [];
+    const removedShareIds: string[] = [];
+    for (const id of deletableIds) {
+      delete nextImages[id];
+      if (id in get().lockedListPins) removedPinIds.push(id);
+      if (id in get().sharedLinks) removedShareIds.push(id);
+    }
+
     set((state) => ({
       lists: state.lists.filter((l) => !setIds.has(l.id)),
       items: state.items.filter((i) => !setIds.has(i.listId)),
@@ -1056,11 +1173,29 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       selectedListIds: new Set(),
       selectedItemIds: new Set(),
       isSelectionMode: false,
+      listImages: nextImages,
     }));
 
-    for (const id of listIds) {
-      await supabase.from("list_items").delete().eq("list_id", id);
-      await supabase.from("task_lists").delete().eq("id", id);
+    if (typeof window !== "undefined" && userCode) {
+      localStorage.setItem(`kairo_list_images_${userCode}`, JSON.stringify(nextImages));
+    }
+    for (const id of removedPinIds) {
+      await get().removeListPin(userCode, id);
+    }
+    for (const id of removedShareIds) {
+      await get().revokeShareLink(userCode, id);
+    }
+
+    for (const id of deletableIds) {
+      await supabase.from("list_items").update({ parent_id: null }).eq("list_id", id);
+      const { error: itemsErr } = await supabase.from("list_items").delete().eq("list_id", id);
+      if (itemsErr) {
+        console.error("Failed to batch delete list_items for list:", id, itemsErr);
+      }
+      const { error: listErr } = await supabase.from("task_lists").delete().eq("id", id);
+      if (listErr) {
+        console.error("Failed to batch delete task_list:", id, listErr);
+      }
     }
   },
 
@@ -1165,7 +1300,11 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
     // Update store state immediately
     set((state) => ({
-      lists: state.lists.filter((l) => !validSourceSet.has(l.id)),
+      lists: withBumpedLists(
+        state.lists.filter((l) => !validSourceSet.has(l.id)),
+        [targetListId],
+        now
+      ),
       items: [
         ...state.items.filter((i) => !validSourceSet.has(i.listId)),
         ...allNewParentItems,
@@ -1176,6 +1315,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }));
 
     // Sync to Supabase:
+    await persistTouchLists([targetListId], now);
     // 1. Insert parent items FIRST so foreign keys can resolve
     if (allNewParentItems.length > 0) {
       const parentDtos = allNewParentItems.map(itemDomainToDto);
@@ -1308,10 +1448,13 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     });
 
     set((state) => ({
+      lists: withBumpedLists(state.lists, [targetListId], now),
       items: [...state.items, ...allNewParentItems, ...allClonedItems],
       selectedListIds: new Set(),
       isSelectionMode: false,
     }));
+
+    await persistTouchLists([targetListId], now);
 
     if (allNewParentItems.length > 0) {
       const { error: parentErr } = await supabase
@@ -1365,6 +1508,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
     // LIFO: prepend new item at position 0, shift all existing same-scope items up
     set((state) => ({
+      lists: withBumpedLists(state.lists, [listId], now),
       items: state.items.map((i) =>
         i.listId === listId && i.parentId === parentId && !i.isCompleted
           ? { ...i, position: i.position + 1 }
@@ -1373,6 +1517,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }));
     // Persist position bumps + new item
     const sameScope = get().items.filter((i) => i.listId === listId && i.parentId === parentId && i.id !== newItem.id);
+    await persistTouchLists([listId], now);
     await supabase.from("list_items").insert(itemDomainToDto(newItem));
     if (sameScope.length > 0) {
       await Promise.all(
@@ -1415,8 +1560,12 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       updatedAt: now + index,
     }));
 
-    set((state) => ({ items: [...state.items, ...newItems] }));
+    set((state) => ({
+      lists: withBumpedLists(state.lists, [listId], now),
+      items: [...state.items, ...newItems],
+    }));
     const dtos = newItems.map(itemDomainToDto);
+    await persistTouchLists([listId], now);
     await supabase.from("list_items").insert(dtos);
   },
 
@@ -1432,8 +1581,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }
     if (uniqueToInsert.length === 0) return;
 
-    set((state) => ({ items: [...state.items, ...uniqueToInsert] }));
+    const now = Date.now();
+    const listIds = Array.from(new Set(uniqueToInsert.map((i) => i.listId)));
+    set((state) => ({
+      lists: withBumpedLists(state.lists, listIds, now),
+      items: [...state.items, ...uniqueToInsert],
+    }));
     const dtos = uniqueToInsert.map(itemDomainToDto);
+    await persistTouchLists(listIds, now);
     const { error } = await supabase.from("list_items").insert(dtos);
     if (error) {
       console.error("Failed to batch insert list items in Supabase:", error);
@@ -1442,7 +1597,9 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
   updateItem: async (userCode: string, itemId: string, patch: Partial<ListItem>) => {
     const now = Date.now();
+    const targetListId = get().items.find((i) => i.id === itemId)?.listId;
     set((state) => ({
+      lists: targetListId ? withBumpedLists(state.lists, [targetListId], now) : state.lists,
       items: state.items.map((i) =>
         i.id === itemId ? { ...i, ...patch, updatedAt: now } : i
       ),
@@ -1450,6 +1607,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
     const existing = get().items.find((i) => i.id === itemId);
     if (existing) {
+      await persistTouchLists([existing.listId], now);
       await supabase.from("list_items").update(itemDomainToDto(existing)).eq("id", itemId);
     }
   },
@@ -1535,12 +1693,16 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     }
 
     const updated = all.map((item) => byId.get(item.id) || item);
-    set({ items: updated });
+    set((state) => ({
+      lists: withBumpedLists(state.lists, [listId], now),
+      items: updated,
+    }));
 
     const changedItems = Array.from(affectedIds)
       .map((id) => byId.get(id))
       .filter(Boolean) as ListItem[];
 
+    await persistTouchLists([listId], now);
     await Promise.all(
       changedItems.map((c) =>
         supabase
@@ -1571,8 +1733,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         .map((i) => ({ ...i, parentId: target.parentId, updatedAt: Date.now() }));
     }
 
+    const now = Date.now();
     const deleteSet = new Set(toDeleteIds);
     set((state) => ({
+      lists: withBumpedLists(state.lists, [target.listId], now),
       items: state.items
         .filter((i) => !deleteSet.has(i.id))
         .map((i) => {
@@ -1581,6 +1745,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         }),
     }));
 
+    await persistTouchLists([target.listId], now);
     const { error: delErr } = await supabase.from("list_items").delete().in("id", toDeleteIds);
     if (delErr) {
       console.error("Failed to delete list_items in Supabase:", delErr);
@@ -1606,13 +1771,19 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }
     }
 
+    const now = Date.now();
     const deleteIds = Array.from(deleteSet);
+    const affectedListIds = Array.from(
+      new Set(all.filter((i) => deleteSet.has(i.id)).map((i) => i.listId))
+    );
     set((state) => ({
+      lists: withBumpedLists(state.lists, affectedListIds, now),
       items: state.items.filter((i) => !deleteSet.has(i.id)),
       selectedItemIds: new Set(),
       isSelectionMode: false,
     }));
 
+    await persistTouchLists(affectedListIds, now);
     const { error: delErr } = await supabase.from("list_items").delete().in("id", deleteIds);
     if (delErr) {
       console.error("Failed to batch delete list_items in Supabase:", delErr);
@@ -1665,12 +1836,17 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }
     }
 
-    set({
+    const affectedListIds = Array.from(
+      new Set(Array.from(completeSet).map((id) => byId.get(id)?.listId).filter(Boolean) as string[])
+    );
+    set((state) => ({
+      lists: withBumpedLists(state.lists, affectedListIds, now),
       items: all.map((i) => byId.get(i.id) || i),
       selectedItemIds: new Set(),
       isSelectionMode: false,
-    });
+    }));
 
+    await persistTouchLists(affectedListIds, now);
     const changed = Array.from(completeSet)
       .map((id) => byId.get(id))
       .filter(Boolean) as ListItem[];
@@ -1737,6 +1913,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     };
 
     set((state) => ({
+      lists: withBumpedLists(state.lists, [target.listId], now),
       items: state.items.map((i) => {
         if (i.id === itemId) return updatedTarget;
         const childUpd = updatedChildMap.get(i.id);
@@ -1745,6 +1922,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }),
     }));
 
+    await persistTouchLists([target.listId], now);
     for (const c of updatedChildren) {
       await supabase
         .from("list_items")
@@ -1796,12 +1974,17 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       });
     }
 
+    const affectedListIds = Array.from(
+      new Set(Array.from(updatedById.values()).map((u) => u.listId))
+    );
     set((state) => ({
+      lists: withBumpedLists(state.lists, affectedListIds, now),
       items: state.items.map((i) => updatedById.get(i.id) || i),
       selectedItemIds: new Set(),
       isSelectionMode: false,
     }));
 
+    await persistTouchLists(affectedListIds, now);
     for (const updated of updatedById.values()) {
       await supabase
         .from("list_items")
@@ -1866,12 +2049,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }));
 
     set((state) => ({
+      lists: withBumpedLists(state.lists, [target.listId], now),
       items: [
         ...state.items.map((i) => (i.id === itemId ? updatedItem : i)),
         ...newSubtasks,
       ],
     }));
 
+    await persistTouchLists([target.listId], now);
     await supabase
       .from("list_items")
       .update({
@@ -2030,13 +2215,18 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       }
     });
 
-    set({
+    const affectedListIds = Array.from(
+      new Set([targetListId, ...all.filter((i) => itemIds.includes(i.id)).map((i) => i.listId)])
+    );
+    set((state) => ({
+      lists: withBumpedLists(state.lists, affectedListIds, now),
       items: updated,
       selectedItemIds: new Set(),
       selectedListIds: new Set(),
       isSelectionMode: false,
-    });
+    }));
 
+    await persistTouchLists(affectedListIds, now);
     const changedItems = updated.filter((i) => changedIds.has(i.id));
     await Promise.all(
       changedItems.map((itm) =>
@@ -2145,11 +2335,13 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     const allCloned = waves.flat();
 
     set((state) => ({
+      lists: withBumpedLists(state.lists, [targetListId], now),
       items: [...state.items, ...allCloned],
       selectedItemIds: new Set(),
       isSelectionMode: false,
     }));
 
+    await persistTouchLists([targetListId], now);
     for (const wave of waves) {
       const { error } = await supabase
         .from("list_items")
@@ -2158,6 +2350,110 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         console.error("Failed to insert copied list items in Supabase:", error);
       }
     }
+  },
+
+  duplicateItem: async (userCode: string, itemId: string) => {
+    const all = get().items;
+    const allLists = get().lists;
+    const src = all.find((i) => i.id === itemId);
+    if (!src) return null;
+
+    const now = Date.now();
+    const scopeParentId = src.parentId || null;
+
+    // Normalize sibling order in same (listId, parentId) so duplicate sits directly below src
+    const siblings = all
+      .filter((i) => i.listId === src.listId && (i.parentId || null) === scopeParentId)
+      .sort((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt));
+
+    const srcIdx = siblings.findIndex((i) => i.id === src.id);
+    const insertPos = srcIdx >= 0 ? srcIdx + 1 : siblings.length;
+    const siblingPosUpdates = new Map<string, number>();
+    siblings.forEach((sib, idx) => {
+      const targetPos = idx <= srcIdx ? idx : idx + 1;
+      if (sib.position !== targetPos) {
+        siblingPosUpdates.set(sib.id, targetPos);
+      }
+    });
+
+    const idMap = new Map<string, string>();
+    const waves: ListItem[][] = [];
+    const collected = new Set<string>();
+    const srcPath = buildItemLocationPath(src.listId, scopeParentId, allLists, all);
+    const byId = new Map(all.map((i) => [i.id, i]));
+
+    let currentWave: ListItem[] = [src];
+    while (currentWave.length > 0) {
+      for (const node of currentWave) {
+        collected.add(node.id);
+        idMap.set(node.id, crypto.randomUUID());
+      }
+
+      const clonedWave = currentWave.map((node, idx) => {
+        const isRoot = node.id === src.id;
+        const fromPath = buildItemLocationPath(node.listId, node.parentId, allLists, all);
+        const toPath = isRoot
+          ? srcPath
+          : `${srcPath} › ${byId.get(node.parentId || "")?.title || src.title}`;
+        return {
+          ...node,
+          id: idMap.get(node.id)!,
+          userCode,
+          listId: node.listId,
+          parentId: isRoot ? scopeParentId : idMap.get(node.parentId!) || scopeParentId,
+          position: isRoot ? insertPos : node.position,
+          createdAt: now + idx,
+          updatedAt: now + idx,
+          logs: appendItemLog(node.logs, {
+            id: crypto.randomUUID(),
+            type: "COPIED",
+            timestamp: now + idx,
+            fromPath,
+            toPath,
+            note: isRoot ? "Duplicated below original item" : "Duplicated with parent item",
+          }),
+        };
+      });
+
+      waves.push(clonedWave);
+      const parentWaveIds = new Set(currentWave.map((n) => n.id));
+      currentWave = all
+        .filter((i) => i.parentId && parentWaveIds.has(i.parentId) && !collected.has(i.id))
+        .sort((a, b) => a.position - b.position);
+    }
+
+    const allCloned = waves.flat();
+    const rootClone = waves[0]?.[0] || null;
+
+    set((state) => ({
+      lists: withBumpedLists(state.lists, [src.listId], now),
+      items: [
+        ...state.items.map((item) => {
+          const newPos = siblingPosUpdates.get(item.id);
+          return newPos !== undefined ? { ...item, position: newPos } : item;
+        }),
+        ...allCloned,
+      ],
+    }));
+
+    await persistTouchLists([src.listId], now);
+    if (siblingPosUpdates.size > 0) {
+      await Promise.all(
+        Array.from(siblingPosUpdates.entries()).map(([sibId, newPos]) =>
+          supabase.from("list_items").update({ position: newPos }).eq("id", sibId)
+        )
+      );
+    }
+    for (const wave of waves) {
+      const { error } = await supabase
+        .from("list_items")
+        .insert(wave.map(itemDomainToDto));
+      if (error) {
+        console.error("Failed to insert duplicated list items in Supabase:", error);
+      }
+    }
+
+    return rootClone;
   },
 
   convertItemToStandaloneList: async (userCode: string, itemId: string) => {
@@ -2247,14 +2543,18 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     const prevById = new Map(get().items.map((i) => [i.id, i]));
     const updated = reorderedItems.map((item, idx) => ({ ...item, position: idx }));
     const changed = updated.filter((item) => prevById.get(item.id)?.position !== item.position);
+    const now = Date.now();
+    const touchedListIds = changed.length > 0 ? Array.from(new Set(changed.map((i) => i.listId))) : [];
     set((state) => {
       const reorderedIds = new Set(updated.map((u) => u.id));
       return {
+        lists: touchedListIds.length > 0 ? withBumpedLists(state.lists, touchedListIds, now) : state.lists,
         items: [...state.items.filter((i) => !reorderedIds.has(i.id)), ...updated],
       };
     });
 
     if (changed.length > 0) {
+      await persistTouchLists(touchedListIds, now);
       await Promise.all(
         changed.map((item) =>
           supabase.from("list_items").update({ position: item.position }).eq("id", item.id)

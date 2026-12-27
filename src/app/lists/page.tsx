@@ -18,8 +18,11 @@ import {
   FolderTree,
   Edit2,
   Copy,
+  CopyPlus,
   Info,
+  Trash2,
 } from "lucide-react";
+import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   DndContext,
@@ -95,6 +98,7 @@ function SearchItemRow({
   onToggle,
   onShowDetails,
   onCopyItem,
+  onDuplicateItem,
   onAdjustParent,
   isSelectionMode = false,
   isSelected = false,
@@ -106,6 +110,7 @@ function SearchItemRow({
   onToggle: () => void;
   onShowDetails?: () => void;
   onCopyItem?: () => void;
+  onDuplicateItem?: () => void;
   onAdjustParent?: () => void;
   isSelectionMode?: boolean;
   isSelected?: boolean;
@@ -209,7 +214,17 @@ function SearchItemRow({
       </div>
       <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
         <CopyButton text={item.title} label="Copy item title" />
-        {(onShowDetails || onCopyItem || onAdjustParent) && (
+        {onDuplicateItem && (
+          <button
+            type="button"
+            onClick={onDuplicateItem}
+            className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
+            title="Duplicate item below"
+          >
+            <CopyPlus className="w-3.5 h-3.5" />
+          </button>
+        )}
+        {(onShowDetails || onCopyItem || onDuplicateItem || onAdjustParent) && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
@@ -251,6 +266,15 @@ function SearchItemRow({
                   >
                     <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
                     <span>Copy to...</span>
+                  </DropdownMenu.Item>
+                )}
+                {onDuplicateItem && (
+                  <DropdownMenu.Item
+                    onClick={onDuplicateItem}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#A78BFA] rounded-lg cursor-pointer outline-none"
+                  >
+                    <CopyPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
+                    <span>Duplicate</span>
                   </DropdownMenu.Item>
                 )}
               </DropdownMenu.Content>
@@ -307,6 +331,7 @@ export default function ListsPage() {
     batchAdjustItemParent,
     moveItemsToParent,
     copyItemsToParent,
+    duplicateItem,
     convertItemToStandaloneList,
     convertLeafToParentWithSubtasks,
     reorderItems,
@@ -880,6 +905,7 @@ export default function ListsPage() {
             handleLockItemAction(it, "UNLOCK");
             return;
           }
+          setItemSearchQuery("");
           setItemBreadcrumbs((prev) => [...prev, it]);
         }}
         onShowDetails={setItemForDetails}
@@ -895,6 +921,7 @@ export default function ListsPage() {
         }}
         onAdjustParent={setItemForAdjustParent}
         onCopyItem={(it) => setBatchItemsToCopy([it])}
+        onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
         onDeleteItem={setItemToDelete}
       />
     ),
@@ -913,10 +940,12 @@ export default function ListsPage() {
       handleLockItemAction,
       handleShareItem,
       toggleSelectItem,
+      selectAllItems,
       toggleItemCompletion,
       userCode,
       selectedListId,
       createItem,
+      duplicateItem,
       reorderItems,
     ]
   );
@@ -1182,6 +1211,7 @@ export default function ListsPage() {
                                       setPinDialogMode("UNLOCK_TEMPORARY");
                                       setPinDialogOpen(true);
                                     } else {
+                                      setSearchQuery("");
                                       setSelectedListId(list.id);
                                     }
                                   }}
@@ -1248,6 +1278,7 @@ export default function ListsPage() {
                                     onShowDetails={() => setItemForDetails(item)}
                                     onAdjustParent={() => setItemForAdjustParent(item)}
                                     onCopyItem={() => setBatchItemsToCopy([item])}
+                                    onDuplicateItem={() => duplicateItem(userCode, item.id)}
                                     isSelectionMode={isSelectionMode}
                                     isSelected={selectedItemIds.has(item.id)}
                                     onToggleSelect={() => toggleSelectItem(item.id)}
@@ -1318,6 +1349,7 @@ export default function ListsPage() {
                                         onShowDetails={() => setItemForDetails(item)}
                                         onAdjustParent={() => setItemForAdjustParent(item)}
                                         onCopyItem={() => setBatchItemsToCopy([item])}
+                                        onDuplicateItem={() => duplicateItem(userCode, item.id)}
                                         isSelectionMode={isSelectionMode}
                                         isSelected={selectedItemIds.has(item.id)}
                                         onToggleSelect={() => toggleSelectItem(item.id)}
@@ -1387,6 +1419,7 @@ export default function ListsPage() {
                                       setPinDialogMode("UNLOCK_TEMPORARY");
                                       setPinDialogOpen(true);
                                     } else {
+                                      setSearchQuery("");
                                       setSelectedListId(list.id);
                                     }
                                   }}
@@ -1478,7 +1511,7 @@ export default function ListsPage() {
                     }}
                     onDelete={() => {
                       const unlockedIds = Array.from(selectedListIds).filter(
-                        (id) => !isListLocked(id) && !lockedListPins[id]
+                        (id) => !isListLocked(id)
                       );
                       if (unlockedIds.length > 0) {
                         batchDeleteLists(userCode, unlockedIds);
@@ -1501,7 +1534,7 @@ export default function ListsPage() {
                         await batchDeleteItems(userCode, Array.from(selectedItemIds));
                       }
                       const unlockedIds = Array.from(selectedListIds).filter(
-                        (id) => !isListLocked(id) && !lockedListPins[id]
+                        (id) => !isListLocked(id)
                       );
                       if (unlockedIds.length > 0) {
                         await batchDeleteLists(userCode, unlockedIds);
@@ -1965,6 +1998,7 @@ export default function ListsPage() {
                                     handleLockItemAction(it, "UNLOCK");
                                     return;
                                   }
+                                  setItemSearchQuery("");
                                   setItemBreadcrumbs((prev) => [...prev, it]);
                                 }}
                                 onShowDetails={setItemForDetails}
@@ -1980,6 +2014,7 @@ export default function ListsPage() {
                                 }}
                                 onAdjustParent={setItemForAdjustParent}
                                 onCopyItem={(it) => setBatchItemsToCopy([it])}
+                                onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
                                 onDeleteItem={setItemToDelete}
                               />
                             ))}
@@ -2077,6 +2112,7 @@ export default function ListsPage() {
                                       handleLockItemAction(it, "UNLOCK");
                                       return;
                                     }
+                                    setItemSearchQuery("");
                                     setItemBreadcrumbs((prev) => [...prev, it]);
                                   }}
                                   onShowDetails={setItemForDetails}
@@ -2092,6 +2128,7 @@ export default function ListsPage() {
                                   }}
                                   onAdjustParent={setItemForAdjustParent}
                                   onCopyItem={(it) => setBatchItemsToCopy([it])}
+                                  onDuplicateItem={(it) => duplicateItem(userCode, it.id)}
                                   onDeleteItem={setItemToDelete}
                                 />
                               ))}
@@ -2218,15 +2255,24 @@ export default function ListsPage() {
           <ListDetailsPanel
             isOpen={!!listForDetails}
             onClose={() => setListForDetails(null)}
-            list={listForDetails}
+            list={
+              listForDetails
+                ? lists.find((l) => l.id === listForDetails.id) || listForDetails
+                : null
+            }
             stats={listForDetails ? listStatsMap.get(listForDetails.id) : undefined}
             onOpenList={(l) => {
+              setSearchQuery("");
               setSelectedListId(l.id);
               setListForDetails(null);
             }}
             onEdit={(l) => setListToEdit(l)}
             onAdjustParent={(l) => setListToAdjustParent(l)}
-            onDelete={(l) => setListToDelete(l)}
+            onDelete={(l) => {
+              if (!isListLocked(l.id)) {
+                setListToDelete(l);
+              }
+            }}
           />
 
           {/* Adjust Parent List Dialog (Single or Batch Lists) */}
@@ -2382,6 +2428,61 @@ export default function ListsPage() {
             }}
           />
 
+          {/* Delete List Confirmation Dialog */}
+          <Dialog.Root
+            open={!!listToDelete}
+            onOpenChange={(open) => !open && setListToDelete(null)}
+          >
+            <Dialog.Portal>
+              <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm animate-in fade-in" />
+              <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-full max-w-sm bg-[#0C0C0F] border border-[#1C1C20] rounded-2xl p-6 shadow-2xl focus:outline-none">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-[#93000A]/20 border border-[#93000A]/40 text-[#FFB4AB]">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <Dialog.Title className="text-base font-bold text-white">
+                      Delete List
+                    </Dialog.Title>
+                    <span className="text-xs text-[#918EA2] line-clamp-1">
+                      {listToDelete?.name}
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-xs text-[#C8C4D9] mb-4">
+                  Are you sure you want to permanently delete &ldquo;{listToDelete?.name}&rdquo;
+                  {(listToDelete && (listStatsMap.get(listToDelete.id)?.total ?? 0) > 0)
+                    ? ` and all ${listStatsMap.get(listToDelete.id)?.total} items inside it`
+                    : ""}? This cannot be undone.
+                </p>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!listToDelete) return;
+                      const targetId = listToDelete.id;
+                      setListToDelete(null);
+                      if (listForDetails?.id === targetId) setListForDetails(null);
+                      await deleteList(userCode, targetId);
+                    }}
+                    className="w-full py-2.5 text-xs font-semibold rounded-xl bg-[#EF4444] hover:bg-[#EF4444]/90 text-white cursor-pointer transition-colors"
+                  >
+                    Delete List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setListToDelete(null)}
+                    className="w-full py-2 text-xs text-[#918EA2] hover:text-white cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+
           {/* Delete Item Dialog */}
           <DeleteItemDialog
             open={!!itemToDelete}
@@ -2418,11 +2519,13 @@ export default function ListsPage() {
                     pendingBreadcrumbsRef.current = null;
                     if (pinTarget.openListOnUnlock) {
                       pendingBreadcrumbsRef.current = pending;
+                      setSearchQuery("");
                       setSelectedListId(pinTarget.listId);
                     } else {
                       setItemBreadcrumbs(pending);
                     }
                   } else if (pinTarget.openListOnUnlock) {
+                    setSearchQuery("");
                     setSelectedListId(pinTarget.listId);
                   } else if (pinTarget.expandInlineOnUnlock) {
                     setExpandedInlineIds((prev) => {

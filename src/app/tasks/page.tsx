@@ -881,7 +881,11 @@ export default function TasksPage() {
 
           {/* Task Details Panel */}
           <TaskDetailsPanel
-            task={selectedTaskForDetails}
+            task={
+              selectedTaskForDetails
+                ? tasks.find((t) => t.id === selectedTaskForDetails.id) || selectedTaskForDetails
+                : null
+            }
             isOpen={!!selectedTaskForDetails}
             onClose={() => setSelectedTaskForDetails(null)}
             onEdit={(t) => {

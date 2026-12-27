@@ -12,6 +12,7 @@ import {
   PlusCircle,
   FolderTree,
   Copy,
+  CopyPlus,
   Trash2,
   GripVertical,
   Image as ImageIcon,
@@ -49,6 +50,7 @@ export interface ListItemRowProps {
   onAddSubtasks: (parentItem: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
+  onDuplicateItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -77,6 +79,7 @@ export function ListItemRow({
   onAddSubtasks,
   onAdjustParent,
   onCopyItem,
+  onDuplicateItem,
   onDeleteItem,
   dragHandleProps,
 }: ListItemRowProps) {
@@ -158,6 +161,7 @@ export function ListItemRow({
         onAddSubtasks={onAddSubtasks}
         onAdjustParent={onAdjustParent}
         onCopyItem={onCopyItem}
+        onDuplicateItem={onDuplicateItem}
         onDeleteItem={onDeleteItem}
         dragHandleProps={dragHandleProps}
       />
@@ -315,6 +319,19 @@ export function ListItemRow({
         />
 
         <CopyButton text={item.title} label="Copy item title" />
+        {onDuplicateItem && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDuplicateItem(item);
+            }}
+            className="p-1.5 rounded-lg text-[#918EA2] hover:text-[#A78BFA] hover:bg-[#252529] transition-colors cursor-pointer"
+            title="Duplicate item below"
+          >
+            <CopyPlus className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         {/* 3-dots Menu */}
         <DropdownMenu.Root>
@@ -382,6 +399,16 @@ export function ListItemRow({
                 >
                   <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
                   <span>Copy to...</span>
+                </DropdownMenu.Item>
+              )}
+
+              {onDuplicateItem && (
+                <DropdownMenu.Item
+                  onClick={() => onDuplicateItem(item)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#A78BFA] rounded-lg cursor-pointer outline-none"
+                >
+                  <CopyPlus className="w-3.5 h-3.5 text-[#A78BFA]" />
+                  <span>Duplicate</span>
                 </DropdownMenu.Item>
               )}
 

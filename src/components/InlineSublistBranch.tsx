@@ -47,6 +47,7 @@ export interface InlineSublistBranchProps {
   onAddSubtasks: (item: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
   onCopyItem?: (item: ListItem) => void;
+  onDuplicateItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
 }
 
@@ -76,6 +77,7 @@ export function InlineSublistBranch({
   onAddSubtasks,
   onAdjustParent,
   onCopyItem,
+  onDuplicateItem,
   onDeleteItem,
 }: InlineSublistBranchProps) {
   const [quickTitle, setQuickTitle] = useState("");
@@ -145,6 +147,7 @@ export function InlineSublistBranch({
       onAddSubtasks={onAddSubtasks}
       onAdjustParent={onAdjustParent}
       onCopyItem={onCopyItem}
+      onDuplicateItem={onDuplicateItem}
       onDeleteItem={onDeleteItem}
     />
   );
@@ -213,6 +216,7 @@ export function InlineSublistBranch({
                       onAddSubtasks={onAddSubtasks}
                       onAdjustParent={onAdjustParent}
                       onCopyItem={onCopyItem}
+                      onDuplicateItem={onDuplicateItem}
                       onDeleteItem={onDeleteItem}
                     />
                   ))}
@@ -285,6 +289,7 @@ export function InlineSublistBranch({
                         onAddSubtasks={onAddSubtasks}
                         onAdjustParent={onAdjustParent}
                         onCopyItem={onCopyItem}
+                        onDuplicateItem={onDuplicateItem}
                         onDeleteItem={onDeleteItem}
                       />
                     ))}
