@@ -17,6 +17,8 @@ import {
   FileText,
   FolderTree,
   Edit2,
+  Copy,
+  Info,
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
@@ -91,6 +93,9 @@ function SearchItemRow({
   bPath,
   onNavigate,
   onToggle,
+  onShowDetails,
+  onCopyItem,
+  onAdjustParent,
   isSelectionMode = false,
   isSelected = false,
   onToggleSelect,
@@ -99,6 +104,9 @@ function SearchItemRow({
   bPath: string[];
   onNavigate: () => void;
   onToggle: () => void;
+  onShowDetails?: () => void;
+  onCopyItem?: () => void;
+  onAdjustParent?: () => void;
   isSelectionMode?: boolean;
   isSelected?: boolean;
   onToggleSelect?: () => void;
@@ -199,7 +207,57 @@ function SearchItemRow({
           </p>
         )}
       </div>
-      <CopyButton text={item.title} label="Copy item title" />
+      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+        <CopyButton text={item.title} label="Copy item title" />
+        {(onShowDetails || onCopyItem || onAdjustParent) && (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                className="p-1.5 rounded-lg text-[#918EA2] hover:text-white hover:bg-[#252529] transition-colors cursor-pointer"
+                title="More options"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                className="z-50 min-w-[160px] bg-[#1C1C20] border border-[#474556]/40 rounded-xl p-1 shadow-2xl text-xs"
+              >
+                {onShowDetails && (
+                  <DropdownMenu.Item
+                    onClick={onShowDetails}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none"
+                  >
+                    <Info className="w-3.5 h-3.5 text-[#C5C0FF]" />
+                    <span>Details</span>
+                  </DropdownMenu.Item>
+                )}
+                {onAdjustParent && (
+                  <DropdownMenu.Item
+                    onClick={onAdjustParent}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] rounded-lg cursor-pointer outline-none"
+                  >
+                    <FolderTree className="w-3.5 h-3.5 text-[#FFB77D]" />
+                    <span>Adjust Parent</span>
+                  </DropdownMenu.Item>
+                )}
+                {onCopyItem && (
+                  <DropdownMenu.Item
+                    onClick={onCopyItem}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Copy to...</span>
+                  </DropdownMenu.Item>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
+      </div>
     </div>
   );
 }
@@ -313,6 +371,17 @@ export default function ListsPage() {
   const currentParent = itemBreadcrumbs[itemBreadcrumbs.length - 1] || null;
   const [expandedInlineIds, setExpandedInlineIds] = useState<Set<string>>(new Set());
   const [expandedInlineCompletedIds, setExpandedInlineCompletedIds] = useState<Set<string>>(new Set());
+  const [overviewSearchCompletedExpanded, setOverviewSearchCompletedExpanded] = useState(false);
+  const [searchCompletedExpanded, setSearchCompletedExpanded] = useState(false);
+
+  // Collapse completed search results by default whenever a new search starts/changes
+  useEffect(() => {
+    setOverviewSearchCompletedExpanded(false);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setSearchCompletedExpanded(false);
+  }, [itemSearchQuery]);
 
   // Clear breadcrumbs when switching or exiting lists (unless navigation specifically set pending breadcrumbs)
   useEffect(() => {
@@ -468,9 +537,19 @@ export default function ListsPage() {
   );
 
   // Filtered lists and global items for overview (never expose items inside locked lists or locked folders)
-  const { filteredLists, matchingGlobalItems } = useMemo(() => {
+  const {
+    filteredLists,
+    matchingGlobalItems,
+    matchingActiveGlobalItems,
+    matchingCompletedGlobalItems,
+  } = useMemo(() => {
     if (!searchQuery.trim()) {
-      return { filteredLists: lists, matchingGlobalItems: [] };
+      return {
+        filteredLists: lists,
+        matchingGlobalItems: [],
+        matchingActiveGlobalItems: [],
+        matchingCompletedGlobalItems: [],
+      };
     }
     const q = searchQuery.toLowerCase().trim();
     const matchingItems = items.filter(
@@ -483,6 +562,8 @@ export default function ListsPage() {
     return {
       filteredLists: matchedLists,
       matchingGlobalItems: matchingItems,
+      matchingActiveGlobalItems: matchingItems.filter((i) => !i.isCompleted),
+      matchingCompletedGlobalItems: matchingItems.filter((i) => i.isCompleted),
     };
   }, [lists, items, searchQuery, hasLockedStrictAncestor, isItemDirectlyLocked]);
 
@@ -638,9 +719,7 @@ export default function ListsPage() {
         ) {
           const direct = childrenByParent.get(it.id) || [];
           const active = direct.filter((c) => !c.isCompleted);
-          const completed = expandedInlineCompletedIds.has(it.id)
-            ? direct.filter((c) => c.isCompleted)
-            : [];
+          const completed = direct.filter((c) => c.isCompleted);
           collect([...active, ...completed]);
         }
       }
@@ -786,6 +865,7 @@ export default function ListsPage() {
         onLockItemAction={handleLockItemAction}
         onShareItem={handleShareItem}
         onToggleSelect={toggleSelectItem}
+        onToggleSelectGroup={selectAllItems}
         onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
         onQuickAdd={async (parentId, title) => {
           if (selectedListId) {
@@ -814,6 +894,7 @@ export default function ListsPage() {
           }
         }}
         onAdjustParent={setItemForAdjustParent}
+        onCopyItem={(it) => setBatchItemsToCopy([it])}
         onDeleteItem={setItemToDelete}
       />
     ),
@@ -1148,26 +1229,105 @@ export default function ListsPage() {
 
                       {/* Matching Items Section */}
                       {matchingGlobalItems.length > 0 && (
-                        <div>
-                          <div className="flex items-center justify-between mb-3 px-1">
-                            <h2 className="text-xs font-bold uppercase tracking-wider text-[#918EA2]">
-                              Items ({matchingGlobalItems.length})
-                            </h2>
-                          </div>
-                          <div className="space-y-2">
-                            {matchingGlobalItems.map((item) => (
-                              <SearchItemRow
-                                key={item.id}
-                                item={item}
-                                bPath={getItemBreadcrumbPath(item)}
-                                onNavigate={() => navigateToItem(item)}
-                                onToggle={() => toggleItemCompletion(userCode, item.id)}
-                                isSelectionMode={isSelectionMode}
-                                isSelected={selectedItemIds.has(item.id)}
-                                onToggleSelect={() => toggleSelectItem(item.id)}
-                              />
-                            ))}
-                          </div>
+                        <div className="space-y-4">
+                          {matchingActiveGlobalItems.length > 0 && (
+                            <div>
+                              <div className="flex items-center justify-between mb-3 px-1">
+                                <h2 className="text-xs font-bold uppercase tracking-wider text-[#918EA2]">
+                                  Items ({matchingActiveGlobalItems.length})
+                                </h2>
+                              </div>
+                              <div className="space-y-2">
+                                {matchingActiveGlobalItems.map((item) => (
+                                  <SearchItemRow
+                                    key={item.id}
+                                    item={item}
+                                    bPath={getItemBreadcrumbPath(item)}
+                                    onNavigate={() => navigateToItem(item)}
+                                    onToggle={() => toggleItemCompletion(userCode, item.id)}
+                                    onShowDetails={() => setItemForDetails(item)}
+                                    onAdjustParent={() => setItemForAdjustParent(item)}
+                                    onCopyItem={() => setBatchItemsToCopy([item])}
+                                    isSelectionMode={isSelectionMode}
+                                    isSelected={selectedItemIds.has(item.id)}
+                                    onToggleSelect={() => toggleSelectItem(item.id)}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {matchingCompletedGlobalItems.length > 0 && (() => {
+                            const completedIds = matchingCompletedGlobalItems.map((i) => i.id);
+                            const allCompletedSelected =
+                              completedIds.length > 0 &&
+                              completedIds.every((id) => selectedItemIds.has(id));
+                            return (
+                              <div className="pt-2 border-t border-[#1C1C20]">
+                                <div
+                                  onClick={() =>
+                                    setOverviewSearchCompletedExpanded((prev) => !prev)
+                                  }
+                                  className="w-full flex items-center justify-between py-2 text-xs font-semibold text-[#918EA2] hover:text-[#E3E1EC] uppercase tracking-wider cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    {isSelectionMode && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          selectAllItems(completedIds);
+                                        }}
+                                        className={`w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                                          allCompletedSelected
+                                            ? "bg-[#5A45FF] border-[#5A45FF] text-white"
+                                            : "border-[#918EA2] bg-transparent hover:border-[#C5C0FF]"
+                                        }`}
+                                        title={
+                                          allCompletedSelected
+                                            ? "Unselect all completed"
+                                            : "Select all completed"
+                                        }
+                                      >
+                                        {allCompletedSelected && (
+                                          <Check className="w-3 h-3 stroke-[2.5]" />
+                                        )}
+                                      </button>
+                                    )}
+                                    <CheckCircle2 className="w-4 h-4 text-[#68DBA9]" />
+                                    <span>
+                                      Completed ({matchingCompletedGlobalItems.length})
+                                    </span>
+                                  </div>
+                                  <ChevronDown
+                                    className={`w-4 h-4 transition-transform duration-200 ${
+                                      overviewSearchCompletedExpanded ? "rotate-180" : ""
+                                    }`}
+                                  />
+                                </div>
+
+                                {overviewSearchCompletedExpanded && (
+                                  <div className="space-y-2 mt-2">
+                                    {matchingCompletedGlobalItems.map((item) => (
+                                      <SearchItemRow
+                                        key={item.id}
+                                        item={item}
+                                        bPath={getItemBreadcrumbPath(item)}
+                                        onNavigate={() => navigateToItem(item)}
+                                        onToggle={() => toggleItemCompletion(userCode, item.id)}
+                                        onShowDetails={() => setItemForDetails(item)}
+                                        onAdjustParent={() => setItemForAdjustParent(item)}
+                                        onCopyItem={() => setBatchItemsToCopy([item])}
+                                        isSelectionMode={isSelectionMode}
+                                        isSelected={selectedItemIds.has(item.id)}
+                                        onToggleSelect={() => toggleSelectItem(item.id)}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1819,6 +1979,7 @@ export default function ListsPage() {
                                   }
                                 }}
                                 onAdjustParent={setItemForAdjustParent}
+                                onCopyItem={(it) => setBatchItemsToCopy([it])}
                                 onDeleteItem={setItemToDelete}
                               />
                             ))}
@@ -1828,80 +1989,117 @@ export default function ListsPage() {
                     )}
 
                     {/* Completed Items Accordion */}
-                    {scopedCompletedItems.length > 0 && (
-                      <div className="mt-6 pt-3 border-t border-[#1C1C20]">
-                        <button
-                          type="button"
-                          onClick={toggleCompletedSection}
-                          className="w-full flex items-center justify-between py-2 text-xs font-semibold text-[#918EA2] hover:text-[#E3E1EC] uppercase tracking-wider"
-                        >
-                          <div className="flex items-center gap-2">
-                            <CheckCircle2 className="w-4 h-4 text-[#68DBA9]" />
-                            <span>Completed ({scopedCompletedItems.length})</span>
+                    {scopedCompletedItems.length > 0 && (() => {
+                      const isSearchingDetail = itemSearchQuery.trim().length > 0;
+                      const isDetailCompletedExpanded = isSearchingDetail
+                        ? searchCompletedExpanded
+                        : completedSectionExpanded;
+                      const completedIds = scopedCompletedItems.map((i) => i.id);
+                      const allCompletedSelected =
+                        completedIds.length > 0 &&
+                        completedIds.every((id) => selectedItemIds.has(id));
+                      return (
+                        <div className="mt-6 pt-3 border-t border-[#1C1C20]">
+                          <div
+                            onClick={() => {
+                              if (isSearchingDetail) {
+                                setSearchCompletedExpanded((prev) => !prev);
+                              } else {
+                                toggleCompletedSection();
+                              }
+                            }}
+                            className="w-full flex items-center justify-between py-2 text-xs font-semibold text-[#918EA2] hover:text-[#E3E1EC] uppercase tracking-wider cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2">
+                              {isSelectionMode && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    selectAllItems(completedIds);
+                                  }}
+                                  className={`w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                                    allCompletedSelected
+                                      ? "bg-[#5A45FF] border-[#5A45FF] text-white"
+                                      : "border-[#918EA2] bg-transparent hover:border-[#C5C0FF]"
+                                  }`}
+                                  title={
+                                    allCompletedSelected
+                                      ? "Unselect all completed"
+                                      : "Select all completed"
+                                  }
+                                >
+                                  {allCompletedSelected && (
+                                    <Check className="w-3 h-3 stroke-[2.5]" />
+                                  )}
+                                </button>
+                              )}
+                              <CheckCircle2 className="w-4 h-4 text-[#68DBA9]" />
+                              <span>Completed ({scopedCompletedItems.length})</span>
+                            </div>
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform duration-200 ${
+                                isDetailCompletedExpanded ? "rotate-180" : ""
+                              }`}
+                            />
                           </div>
-                          <ChevronDown
-                            className={`w-4 h-4 transition-transform duration-200 ${
-                              completedSectionExpanded || itemSearchQuery.trim().length > 0
-                                ? "rotate-180"
-                                : ""
-                            }`}
-                          />
-                        </button>
 
-                        {(completedSectionExpanded || itemSearchQuery.trim().length > 0) && (
-                          <div className="space-y-2 mt-2">
-                            {scopedCompletedItems.map((item) => (
-                              <ListItemRow
-                                key={item.id}
-                                item={item}
-                                subtaskStats={subtaskStatsMap.get(item.id)}
-                                breadcrumbPath={
-                                  itemSearchQuery.trim() ? getItemBreadcrumbPath(item) : null
-                                }
-                                onNavigateToLocation={() => navigateToItem(item)}
-                                parentTitle={
-                                  item.parentId
-                                    ? currentListItems.find((p) => p.id === item.parentId)?.title
-                                    : null
-                                }
-                                isSelectionMode={isSelectionMode}
-                                isSelected={selectedItemIds.has(item.id)}
-                                onToggleSelect={() => toggleSelectItem(item.id)}
-                                expandedInlineIds={expandedInlineIds}
-                                onToggleInlineExpand={toggleInlineExpand}
-                                onToggleSublistStyle={handleToggleSublistStyle}
-                                isItemDirectlyLocked={isItemDirectlyLocked}
-                                hasItemPin={(id) => Boolean(lockedListPins[id])}
-                                onLockItemAction={handleLockItemAction}
-                                onShareItem={handleShareItem}
-                                renderInlineChildren={renderInlineChildren}
-                                onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
-                                onDrillDown={(it) => {
-                                  if (isItemDirectlyLocked(it.id)) {
-                                    handleLockItemAction(it, "UNLOCK");
-                                    return;
+                          {isDetailCompletedExpanded && (
+                            <div className="space-y-2 mt-2">
+                              {scopedCompletedItems.map((item) => (
+                                <ListItemRow
+                                  key={item.id}
+                                  item={item}
+                                  subtaskStats={subtaskStatsMap.get(item.id)}
+                                  breadcrumbPath={
+                                    itemSearchQuery.trim() ? getItemBreadcrumbPath(item) : null
                                   }
-                                  setItemBreadcrumbs((prev) => [...prev, it]);
-                                }}
-                                onShowDetails={setItemForDetails}
-                                onEditItem={setItemToEdit}
-                                onAddSubtasks={(parent) => {
-                                  const subCount = subtaskStatsMap.get(parent.id)?.total || 0;
-                                  if (subCount === 0) {
-                                    setLeafItemForAddSubtasks(parent);
-                                  } else {
-                                    setParentForSubtasks(parent);
-                                    setAddMultipleOpen(true);
+                                  onNavigateToLocation={() => navigateToItem(item)}
+                                  parentTitle={
+                                    item.parentId
+                                      ? currentListItems.find((p) => p.id === item.parentId)?.title
+                                      : null
                                   }
-                                }}
-                                onAdjustParent={setItemForAdjustParent}
-                                onDeleteItem={setItemToDelete}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                                  isSelectionMode={isSelectionMode}
+                                  isSelected={selectedItemIds.has(item.id)}
+                                  onToggleSelect={() => toggleSelectItem(item.id)}
+                                  expandedInlineIds={expandedInlineIds}
+                                  onToggleInlineExpand={toggleInlineExpand}
+                                  onToggleSublistStyle={handleToggleSublistStyle}
+                                  isItemDirectlyLocked={isItemDirectlyLocked}
+                                  hasItemPin={(id) => Boolean(lockedListPins[id])}
+                                  onLockItemAction={handleLockItemAction}
+                                  onShareItem={handleShareItem}
+                                  renderInlineChildren={renderInlineChildren}
+                                  onToggleCompletion={(itemId) => toggleItemCompletion(userCode, itemId)}
+                                  onDrillDown={(it) => {
+                                    if (isItemDirectlyLocked(it.id)) {
+                                      handleLockItemAction(it, "UNLOCK");
+                                      return;
+                                    }
+                                    setItemBreadcrumbs((prev) => [...prev, it]);
+                                  }}
+                                  onShowDetails={setItemForDetails}
+                                  onEditItem={setItemToEdit}
+                                  onAddSubtasks={(parent) => {
+                                    const subCount = subtaskStatsMap.get(parent.id)?.total || 0;
+                                    if (subCount === 0) {
+                                      setLeafItemForAddSubtasks(parent);
+                                    } else {
+                                      setParentForSubtasks(parent);
+                                      setAddMultipleOpen(true);
+                                    }
+                                  }}
+                                  onAdjustParent={setItemForAdjustParent}
+                                  onCopyItem={(it) => setBatchItemsToCopy([it])}
+                                  onDeleteItem={setItemToDelete}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
               </div>
@@ -1992,11 +2190,19 @@ export default function ListsPage() {
           <ListItemDetailsPanel
             isOpen={!!itemForDetails}
             onClose={() => setItemForDetails(null)}
-            item={itemForDetails}
-            listName={currentList?.name}
+            item={
+              itemForDetails
+                ? items.find((i) => i.id === itemForDetails.id) || itemForDetails
+                : null
+            }
+            listName={
+              itemForDetails
+                ? lists.find((l) => l.id === itemForDetails.listId)?.name || currentList?.name
+                : currentList?.name
+            }
             parentTitle={
               itemForDetails?.parentId
-                ? currentListItems.find((p) => p.id === itemForDetails.parentId)?.title
+                ? items.find((p) => p.id === itemForDetails.parentId)?.title
                 : null
             }
             subtaskStats={
@@ -2004,6 +2210,7 @@ export default function ListsPage() {
             }
             onEdit={(it) => setItemToEdit(it)}
             onAdjustParent={(it) => setItemForAdjustParent(it)}
+            onCopyItem={(it) => setBatchItemsToCopy([it])}
             onDelete={(it) => setItemToDelete(it)}
           />
 

@@ -4,6 +4,7 @@ import {
   TaskListDto,
   ListItem,
   ListItemDto,
+  ListItemLog,
   SublistStyle,
   ListShareRecord,
   ShareTargetType,
@@ -188,7 +189,7 @@ function listDomainToDto(list: TaskList): TaskListDto {
 }
 
 function dtoItemToDomain(dto: ListItemDto): ListItem {
-  const { notes, images, sublistStyle } = parseItemMetadata(dto.notes);
+  const { notes, images, sublistStyle, logs } = parseItemMetadata(dto.notes);
   return {
     id: dto.id,
     userCode: dto.user_code,
@@ -206,6 +207,7 @@ function dtoItemToDomain(dto: ListItemDto): ListItem {
     createdAt: dto.created_at ?? Date.now(),
     updatedAt: dto.updated_at ?? Date.now(),
     images: images,
+    logs,
   };
 }
 
@@ -217,7 +219,7 @@ function itemDomainToDto(item: ListItem): ListItemDto {
     parent_id: item.parentId,
     title: item.title,
     icon_name: item.iconName,
-    notes: serializeItemMetadata(item.notes, item.images, item.sublistStyle),
+    notes: serializeItemMetadata(item.notes, item.images, item.sublistStyle, item.logs),
     target_date: item.targetDate,
     target_date_millis: item.targetDateMillis,
     is_completed: item.isCompleted,
@@ -226,6 +228,37 @@ function itemDomainToDto(item: ListItem): ListItemDto {
     created_at: item.createdAt,
     updated_at: item.updatedAt,
   };
+}
+
+function buildItemLocationPath(
+  listId: string,
+  parentId: string | null | undefined,
+  lists: TaskList[],
+  allItems: ListItem[]
+): string {
+  const listName = lists.find((l) => l.id === listId)?.name || "List";
+  if (!parentId) {
+    return `${listName} (Top-Level)`;
+  }
+  const byId = new Map(allItems.map((i) => [i.id, i]));
+  const chain: string[] = [];
+  let curr: string | null | undefined = parentId;
+  const visited = new Set<string>();
+  while (curr && !visited.has(curr)) {
+    visited.add(curr);
+    const node = byId.get(curr);
+    if (!node) break;
+    chain.unshift(node.title);
+    curr = node.parentId;
+  }
+  return chain.length > 0 ? `${listName} › ${chain.join(" › ")}` : `${listName} (Top-Level)`;
+}
+
+function appendItemLog(
+  existingLogs: ListItemLog[] | undefined,
+  entry: ListItemLog
+): ListItemLog[] {
+  return [...(existingLogs || []), entry].slice(-30);
 }
 
 export function getItemDescendantIds(itemId: string, allItems: ListItem[]): Set<string> {
@@ -798,6 +831,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           if (local && (local.updatedAt || 0) > (serverItem.updatedAt || 0)) {
             return local;
           }
+          if (local?.logs && local.logs.length > 0) {
+            const seenIds = new Set((serverItem.logs || []).map((l) => l.id));
+            const mergedLogs = [
+              ...(serverItem.logs || []),
+              ...local.logs.filter((l) => !seenIds.has(l.id)),
+            ].sort((a, b) => a.timestamp - b.timestamp);
+            return { ...serverItem, logs: mergedLogs };
+          }
           return serverItem;
         });
         for (const local of currentItems) {
@@ -1068,6 +1109,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
     sourceLists.forEach((sourceList) => {
       const sourceItems = currentItems.filter((i) => i.listId === sourceList.id);
+      const adjustEntry: ListItemLog = {
+        id: crypto.randomUUID(),
+        type: "ADJUSTED",
+        timestamp: now,
+        fromPath: `Standalone List: ${sourceList.name}`,
+        toPath: `${targetList.name} (Top-Level)`,
+        note: "List moved inside another list",
+      };
       const parentItem: ListItem = {
         id: crypto.randomUUID(),
         userCode,
@@ -1083,16 +1132,30 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         completedAt: null,
         createdAt: now,
         updatedAt: now,
+        logs: [adjustEntry],
       };
       allNewParentItems.push(parentItem);
 
       const migrated = sourceItems.map((item) => {
         const newParentId = item.parentId === null ? parentItem.id : item.parentId;
+        const fromPath = buildItemLocationPath(sourceList.id, item.parentId, currentLists, currentItems);
+        const toPath =
+          item.parentId === null
+            ? `${targetList.name} › ${parentItem.title}`
+            : `${targetList.name} › ${parentItem.title} › ...`;
         return {
           ...item,
           listId: targetListId,
           parentId: newParentId,
           updatedAt: now,
+          logs: appendItemLog(item.logs, {
+            id: crypto.randomUUID(),
+            type: "ADJUSTED",
+            timestamp: now,
+            fromPath,
+            toPath,
+            note: "Moved with parent list",
+          }),
         };
       });
       allMigratedItems.push(...migrated);
@@ -1188,6 +1251,16 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         completedAt: null,
         createdAt: now + listIdx,
         updatedAt: now + listIdx,
+        logs: [
+          {
+            id: crypto.randomUUID(),
+            type: "COPIED",
+            timestamp: now + listIdx,
+            fromPath: `Standalone List: ${sourceList.name}`,
+            toPath: `${targetList.name} (Top-Level)`,
+            note: "Copied list into target list",
+          },
+        ],
       };
       allNewParentItems.push(parentItem);
 
@@ -1206,6 +1279,8 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
         const newId = idMap.get(src.id)!;
         const newParentId = src.parentId && idMap.has(src.parentId) ? idMap.get(src.parentId)! : parentItem.id;
+        const fromPath = buildItemLocationPath(sourceList.id, src.parentId, currentLists, currentItems);
+        const toPath = `${targetList.name} › ${parentItem.title}`;
         allClonedItems.push({
           ...src,
           id: newId,
@@ -1214,6 +1289,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           parentId: newParentId,
           createdAt: now,
           updatedAt: now,
+          logs: appendItemLog(src.logs, {
+            id: crypto.randomUUID(),
+            type: "COPIED",
+            timestamp: now,
+            fromPath,
+            toPath,
+            note: "Copied with list",
+          }),
         });
 
         for (const child of sourceItems) {
@@ -1607,40 +1690,132 @@ export const useListStore = create<ListStoreState>((set, get) => ({
     moveChildren = true
   ) => {
     const all = get().items;
+    const allLists = get().lists;
     const target = all.find((i) => i.id === itemId);
     if (!target) return;
 
+    const now = Date.now();
+    const fromPath = buildItemLocationPath(target.listId, target.parentId, allLists, all);
+    const toPath = buildItemLocationPath(target.listId, newParentId, allLists, all);
+    const targetLog: ListItemLog = {
+      id: crypto.randomUUID(),
+      type: "ADJUSTED",
+      timestamp: now,
+      fromPath,
+      toPath,
+      note: moveChildren ? "Moved item" : "Moved item (subtasks kept behind)",
+    };
+
+    const updatedChildren: ListItem[] = [];
     if (!moveChildren) {
       const children = all.filter((i) => i.parentId === itemId);
+      const childFrom = buildItemLocationPath(target.listId, itemId, allLists, all);
+      const childTo = buildItemLocationPath(target.listId, target.parentId, allLists, all);
       for (const c of children) {
-        await supabase.from("list_items").update({ parent_id: target.parentId }).eq("id", c.id);
+        updatedChildren.push({
+          ...c,
+          parentId: target.parentId,
+          updatedAt: now,
+          logs: appendItemLog(c.logs, {
+            id: crypto.randomUUID(),
+            type: "ADJUSTED",
+            timestamp: now,
+            fromPath: childFrom,
+            toPath: childTo,
+            note: "Reparented when parent moved",
+          }),
+        });
       }
     }
 
+    const updatedChildMap = new Map(updatedChildren.map((c) => [c.id, c]));
+    const updatedTarget: ListItem = {
+      ...target,
+      parentId: newParentId,
+      updatedAt: now,
+      logs: appendItemLog(target.logs, targetLog),
+    };
+
     set((state) => ({
       items: state.items.map((i) => {
-        if (i.id === itemId) return { ...i, parentId: newParentId, updatedAt: Date.now() };
-        if (!moveChildren && i.parentId === itemId) {
-          return { ...i, parentId: target.parentId, updatedAt: Date.now() };
-        }
+        if (i.id === itemId) return updatedTarget;
+        const childUpd = updatedChildMap.get(i.id);
+        if (childUpd) return childUpd;
         return i;
       }),
     }));
 
-    await supabase.from("list_items").update({ parent_id: newParentId, updated_at: Date.now() }).eq("id", itemId);
+    for (const c of updatedChildren) {
+      await supabase
+        .from("list_items")
+        .update({
+          parent_id: c.parentId,
+          notes: serializeItemMetadata(c.notes, c.images, c.sublistStyle, c.logs),
+          updated_at: now,
+        })
+        .eq("id", c.id);
+    }
+
+    await supabase
+      .from("list_items")
+      .update({
+        parent_id: newParentId,
+        notes: serializeItemMetadata(
+          updatedTarget.notes,
+          updatedTarget.images,
+          updatedTarget.sublistStyle,
+          updatedTarget.logs
+        ),
+        updated_at: now,
+      })
+      .eq("id", itemId);
   },
 
   batchAdjustItemParent: async (userCode: string, itemIds: string[], newParentId: string | null) => {
+    const all = get().items;
+    const allLists = get().lists;
+    const now = Date.now();
+    const updatedById = new Map<string, ListItem>();
+
+    for (const id of itemIds) {
+      const src = all.find((i) => i.id === id);
+      if (!src) continue;
+      const fromPath = buildItemLocationPath(src.listId, src.parentId, allLists, all);
+      const toPath = buildItemLocationPath(src.listId, newParentId, allLists, all);
+      updatedById.set(id, {
+        ...src,
+        parentId: newParentId,
+        updatedAt: now,
+        logs: appendItemLog(src.logs, {
+          id: crypto.randomUUID(),
+          type: "ADJUSTED",
+          timestamp: now,
+          fromPath,
+          toPath,
+        }),
+      });
+    }
+
     set((state) => ({
-      items: state.items.map((i) =>
-        itemIds.includes(i.id) ? { ...i, parentId: newParentId, updatedAt: Date.now() } : i
-      ),
+      items: state.items.map((i) => updatedById.get(i.id) || i),
       selectedItemIds: new Set(),
       isSelectionMode: false,
     }));
 
-    for (const id of itemIds) {
-      await supabase.from("list_items").update({ parent_id: newParentId, updated_at: Date.now() }).eq("id", id);
+    for (const updated of updatedById.values()) {
+      await supabase
+        .from("list_items")
+        .update({
+          parent_id: newParentId,
+          notes: serializeItemMetadata(
+            updated.notes,
+            updated.images,
+            updated.sublistStyle,
+            updated.logs
+          ),
+          updated_at: now,
+        })
+        .eq("id", updated.id);
     }
   },
 
@@ -1702,7 +1877,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .update({
         title: updatedItem.title,
         icon_name: updatedItem.iconName,
-        notes: serializeItemMetadata(updatedItem.notes, updatedItem.images, updatedItem.sublistStyle),
+        notes: serializeItemMetadata(updatedItem.notes, updatedItem.images, updatedItem.sublistStyle, updatedItem.logs),
         updated_at: now,
       })
       .eq("id", itemId);
@@ -1721,9 +1896,11 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   ) => {
     if (itemIds.length === 0) return;
     const all = get().items;
+    const allLists = get().lists;
     const now = Date.now();
     const itemSet = new Set(itemIds);
     const byId = new Map(all.map((i) => [i.id, i]));
+    const toPath = buildItemLocationPath(targetListId, newParentId, allLists, all);
 
     // Cycle check: newParentId cannot be one of the selected items or their descendants
     const forbidden = new Set<string>(itemIds);
@@ -1769,30 +1946,59 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       if (moveSubtasks) {
         if (topRootIds.has(item.id)) {
           changedIds.add(item.id);
+          const fromPath = buildItemLocationPath(item.listId, item.parentId, allLists, all);
           return {
             ...item,
             listId: targetListId,
             parentId: newParentId,
             updatedAt: now,
+            logs: appendItemLog(item.logs, {
+              id: crypto.randomUUID(),
+              type: "ADJUSTED",
+              timestamp: now,
+              fromPath,
+              toPath,
+            }),
           };
         }
         if (allMovedIds.has(item.id)) {
           changedIds.add(item.id);
+          const fromPath = buildItemLocationPath(item.listId, item.parentId, allLists, all);
           return {
             ...item,
             listId: targetListId,
             updatedAt: now,
+            ...(item.listId !== targetListId
+              ? {
+                  logs: appendItemLog(item.logs, {
+                    id: crypto.randomUUID(),
+                    type: "ADJUSTED",
+                    timestamp: now,
+                    fromPath,
+                    toPath: `${toPath} › ...`,
+                    note: "Moved with parent folder",
+                  }),
+                }
+              : {}),
           };
         }
         return item;
       } else {
         if (itemSet.has(item.id)) {
           changedIds.add(item.id);
+          const fromPath = buildItemLocationPath(item.listId, item.parentId, allLists, all);
           return {
             ...item,
             listId: targetListId,
             parentId: newParentId,
             updatedAt: now,
+            logs: appendItemLog(item.logs, {
+              id: crypto.randomUUID(),
+              type: "ADJUSTED",
+              timestamp: now,
+              fromPath,
+              toPath,
+            }),
           };
         }
         if (item.parentId && itemSet.has(item.parentId)) {
@@ -1804,10 +2010,20 @@ export const useListStore = create<ListStoreState>((set, get) => ({
             fallbackParent = byId.get(fallbackParent)?.parentId || null;
           }
           changedIds.add(item.id);
+          const fromPath = buildItemLocationPath(item.listId, item.parentId, allLists, all);
+          const fallbackTo = buildItemLocationPath(item.listId, fallbackParent, allLists, all);
           return {
             ...item,
             parentId: fallbackParent,
             updatedAt: now,
+            logs: appendItemLog(item.logs, {
+              id: crypto.randomUUID(),
+              type: "ADJUSTED",
+              timestamp: now,
+              fromPath,
+              toPath: fallbackTo,
+              note: "Parent moved out",
+            }),
           };
         }
         return item;
@@ -1829,6 +2045,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           .update({
             list_id: itm.listId,
             parent_id: itm.parentId,
+            notes: serializeItemMetadata(itm.notes, itm.images, itm.sublistStyle, itm.logs),
             updated_at: now,
           })
           .eq("id", itm.id)
@@ -1845,9 +2062,11 @@ export const useListStore = create<ListStoreState>((set, get) => ({
   ) => {
     if (itemIds.length === 0) return;
     const all = get().items;
+    const allLists = get().lists;
     const now = Date.now();
     const itemSet = new Set(itemIds);
     const byId = new Map(all.map((i) => [i.id, i]));
+    const destRootPath = buildItemLocationPath(targetListId, newParentId, allLists, all);
 
     // Determine root items to clone
     const topRoots = all
@@ -1891,6 +2110,10 @@ export const useListStore = create<ListStoreState>((set, get) => ({
 
       const clonedWave = currentWave.map((src, idx) => {
         const isRoot = topRootIds.has(src.id);
+        const fromPath = buildItemLocationPath(src.listId, src.parentId, allLists, all);
+        const itemToPath = isRoot
+          ? destRootPath
+          : `${destRootPath} › ${byId.get(src.parentId || "")?.title || "Parent"}`;
         return {
           ...src,
           id: idMap.get(src.id)!,
@@ -1900,6 +2123,14 @@ export const useListStore = create<ListStoreState>((set, get) => ({
           position: isRoot ? nextRootPos++ : src.position,
           createdAt: now + idx,
           updatedAt: now + idx,
+          logs: appendItemLog(src.logs, {
+            id: crypto.randomUUID(),
+            type: "COPIED",
+            timestamp: now + idx,
+            fromPath,
+            toPath: itemToPath,
+            note: isRoot ? undefined : "Copied with parent item",
+          }),
         };
       });
       waves.push(clonedWave);
@@ -1960,11 +2191,24 @@ export const useListStore = create<ListStoreState>((set, get) => ({
       .map((item) => {
         if (descendantIds.has(item.id)) {
           const newParentId = item.parentId === itemId ? null : item.parentId;
+          const fromPath = buildItemLocationPath(item.listId, item.parentId, currentLists, all);
+          const toPath =
+            item.parentId === itemId
+              ? `${newList.name} (Top-Level)`
+              : `${newList.name} › ...`;
           return {
             ...item,
             listId: newList.id,
             parentId: newParentId,
             updatedAt: now,
+            logs: appendItemLog(item.logs, {
+              id: crypto.randomUUID(),
+              type: "ADJUSTED",
+              timestamp: now,
+              fromPath,
+              toPath,
+              note: "Converted parent to standalone list",
+            }),
           };
         }
         return item;
@@ -1986,6 +2230,7 @@ export const useListStore = create<ListStoreState>((set, get) => ({
         .update({
           list_id: m.listId,
           parent_id: m.parentId,
+          notes: serializeItemMetadata(m.notes, m.images, m.sublistStyle, m.logs),
           updated_at: now,
         })
         .eq("id", m.id);

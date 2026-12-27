@@ -11,6 +11,7 @@ import {
   Edit2,
   PlusCircle,
   FolderTree,
+  Copy,
   Trash2,
   GripVertical,
   Image as ImageIcon,
@@ -47,6 +48,7 @@ export interface ListItemRowProps {
   onEditItem: (item: ListItem) => void;
   onAddSubtasks: (parentItem: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
+  onCopyItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -74,6 +76,7 @@ export function ListItemRow({
   onEditItem,
   onAddSubtasks,
   onAdjustParent,
+  onCopyItem,
   onDeleteItem,
   dragHandleProps,
 }: ListItemRowProps) {
@@ -154,6 +157,7 @@ export function ListItemRow({
         onEditItem={onEditItem}
         onAddSubtasks={onAddSubtasks}
         onAdjustParent={onAdjustParent}
+        onCopyItem={onCopyItem}
         onDeleteItem={onDeleteItem}
         dragHandleProps={dragHandleProps}
       />
@@ -235,13 +239,6 @@ export function ListItemRow({
             >
               {item.title}
             </span>
-
-            {/* Parent badge if in search view */}
-            {parentTitle && !breadcrumbPath && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#111114] text-[#918EA2] border border-[#1C1C20] shrink-0">
-                ↳ {parentTitle}
-              </span>
-            )}
           </div>
 
           {/* Breadcrumb path below title */}
@@ -377,6 +374,16 @@ export function ListItemRow({
                 <FolderTree className="w-3.5 h-3.5 text-[#918EA2]" />
                 <span>Adjust Parent</span>
               </DropdownMenu.Item>
+
+              {onCopyItem && (
+                <DropdownMenu.Item
+                  onClick={() => onCopyItem(item)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>Copy to...</span>
+                </DropdownMenu.Item>
+              )}
 
               <DropdownMenu.Separator className="h-px bg-[#252529] my-1" />
 

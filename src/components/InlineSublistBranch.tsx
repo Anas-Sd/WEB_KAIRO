@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Plus, CheckCircle2, ChevronDown } from "lucide-react";
+import { Plus, CheckCircle2, ChevronDown, Check } from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -37,6 +37,7 @@ export interface InlineSublistBranchProps {
   onLockItemAction?: (item: ListItem, action: "SET_PIN" | "UNLOCK" | "LOCK_NOW" | "REMOVE_PIN") => void;
   onShareItem?: (item: ListItem) => void;
   onToggleSelect: (itemId: string) => void;
+  onToggleSelectGroup?: (itemIds: string[]) => void;
   onToggleCompletion: (itemId: string) => void;
   onQuickAdd: (parentId: string, title: string) => Promise<void>;
   onReorderSiblings: (reordered: ListItem[]) => Promise<void>;
@@ -45,6 +46,7 @@ export interface InlineSublistBranchProps {
   onEditItem: (item: ListItem) => void;
   onAddSubtasks: (item: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
+  onCopyItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
 }
 
@@ -64,6 +66,7 @@ export function InlineSublistBranch({
   onLockItemAction,
   onShareItem,
   onToggleSelect,
+  onToggleSelectGroup,
   onToggleCompletion,
   onQuickAdd,
   onReorderSiblings,
@@ -72,6 +75,7 @@ export function InlineSublistBranch({
   onEditItem,
   onAddSubtasks,
   onAdjustParent,
+  onCopyItem,
   onDeleteItem,
 }: InlineSublistBranchProps) {
   const [quickTitle, setQuickTitle] = useState("");
@@ -131,6 +135,7 @@ export function InlineSublistBranch({
       onLockItemAction={onLockItemAction}
       onShareItem={onShareItem}
       onToggleSelect={onToggleSelect}
+      onToggleSelectGroup={onToggleSelectGroup}
       onToggleCompletion={onToggleCompletion}
       onQuickAdd={onQuickAdd}
       onReorderSiblings={onReorderSiblings}
@@ -139,6 +144,7 @@ export function InlineSublistBranch({
       onEditItem={onEditItem}
       onAddSubtasks={onAddSubtasks}
       onAdjustParent={onAdjustParent}
+      onCopyItem={onCopyItem}
       onDeleteItem={onDeleteItem}
     />
   );
@@ -206,6 +212,7 @@ export function InlineSublistBranch({
                       onEditItem={onEditItem}
                       onAddSubtasks={onAddSubtasks}
                       onAdjustParent={onAdjustParent}
+                      onCopyItem={onCopyItem}
                       onDeleteItem={onDeleteItem}
                     />
                   ))}
@@ -214,56 +221,78 @@ export function InlineSublistBranch({
             </DndContext>
           )}
 
-          {completedChildren.length > 0 && (
-            <div className="pt-1.5 border-t border-[#1C1C20]/80">
-              <button
-                type="button"
-                onClick={() => onToggleInlineCompleted(parentItem.id)}
-                className="w-full flex items-center justify-between py-1 text-[11px] font-semibold text-[#918EA2] hover:text-[#E3E1EC] uppercase tracking-wider"
-              >
-                <div className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#68DBA9]" />
-                  <span>Completed ({completedChildren.length})</span>
+          {completedChildren.length > 0 && (() => {
+            const completedIds = completedChildren.map((c) => c.id);
+            const allCompletedSelected =
+              completedIds.length > 0 && completedIds.every((id) => selectedItemIds.has(id));
+            return (
+              <div className="pt-1.5 border-t border-[#1C1C20]/80">
+                <div
+                  onClick={() => onToggleInlineCompleted(parentItem.id)}
+                  className="w-full flex items-center justify-between py-1 text-[11px] font-semibold text-[#918EA2] hover:text-[#E3E1EC] uppercase tracking-wider cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5">
+                    {isSelectionMode && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSelectGroup?.(completedIds);
+                        }}
+                        className={`w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                          allCompletedSelected
+                            ? "bg-[#5A45FF] border-[#5A45FF] text-white"
+                            : "border-[#918EA2] bg-transparent hover:border-[#C5C0FF]"
+                        }`}
+                        title={allCompletedSelected ? "Unselect all completed" : "Select all completed"}
+                      >
+                        {allCompletedSelected && <Check className="w-3 h-3 stroke-[2.5]" />}
+                      </button>
+                    )}
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#68DBA9]" />
+                    <span>Completed ({completedChildren.length})</span>
+                  </div>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      completedExpanded ? "rotate-180" : ""
+                    }`}
+                  />
                 </div>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                    completedExpanded ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
 
-              {completedExpanded && (
-                <div className="space-y-2 mt-1.5">
-                  {completedChildren.map((child) => (
-                    <ListItemRow
-                      key={child.id}
-                      item={child}
-                      subtaskStats={subtaskStatsMap.get(child.id)}
-                      parentTitle={parentItem.title}
-                      isSelectionMode={isSelectionMode}
-                      isSelected={selectedItemIds.has(child.id)}
-                      onToggleSelect={() => onToggleSelect(child.id)}
-                      expandedInlineIds={expandedInlineIds}
-                      onToggleInlineExpand={onToggleInlineExpand}
-                      onToggleSublistStyle={onToggleSublistStyle}
-                      isItemDirectlyLocked={isItemDirectlyLocked}
-                      hasItemPin={hasItemPin}
-                      onLockItemAction={onLockItemAction}
-                      onShareItem={onShareItem}
-                      renderInlineChildren={renderNestedChildren}
-                      onToggleCompletion={onToggleCompletion}
-                      onDrillDown={onDrillDown}
-                      onShowDetails={onShowDetails}
-                      onEditItem={onEditItem}
-                      onAddSubtasks={onAddSubtasks}
-                      onAdjustParent={onAdjustParent}
-                      onDeleteItem={onDeleteItem}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                {completedExpanded && (
+                  <div className="space-y-2 mt-1.5">
+                    {completedChildren.map((child) => (
+                      <ListItemRow
+                        key={child.id}
+                        item={child}
+                        subtaskStats={subtaskStatsMap.get(child.id)}
+                        parentTitle={parentItem.title}
+                        isSelectionMode={isSelectionMode}
+                        isSelected={selectedItemIds.has(child.id)}
+                        onToggleSelect={() => onToggleSelect(child.id)}
+                        expandedInlineIds={expandedInlineIds}
+                        onToggleInlineExpand={onToggleInlineExpand}
+                        onToggleSublistStyle={onToggleSublistStyle}
+                        isItemDirectlyLocked={isItemDirectlyLocked}
+                        hasItemPin={hasItemPin}
+                        onLockItemAction={onLockItemAction}
+                        onShareItem={onShareItem}
+                        renderInlineChildren={renderNestedChildren}
+                        onToggleCompletion={onToggleCompletion}
+                        onDrillDown={onDrillDown}
+                        onShowDetails={onShowDetails}
+                        onEditItem={onEditItem}
+                        onAddSubtasks={onAddSubtasks}
+                        onAdjustParent={onAdjustParent}
+                        onCopyItem={onCopyItem}
+                        onDeleteItem={onDeleteItem}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </>
       )}
     </div>

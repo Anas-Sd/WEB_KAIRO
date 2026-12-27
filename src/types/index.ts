@@ -95,6 +95,17 @@ export interface TaskListDto {
 
 export type SublistStyle = "PAGE" | "INLINE";
 
+export type ListItemLogType = "COPIED" | "ADJUSTED";
+
+export interface ListItemLog {
+  id: string;
+  type: ListItemLogType;
+  timestamp: number;
+  fromPath: string;
+  toPath: string;
+  note?: string;
+}
+
 export type ShareTargetType = "LIST" | "ITEM";
 
 export interface ListShareRecord {
@@ -123,6 +134,7 @@ export interface ListItem {
   createdAt: number;
   updatedAt: number;
   images?: string[];
+  logs?: ListItemLog[];
 }
 
 export interface ListItemDto {

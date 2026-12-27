@@ -9,6 +9,7 @@ import {
   Edit2,
   PlusCircle,
   FolderTree,
+  Copy,
   Trash2,
   GripVertical,
   Image as ImageIcon,
@@ -52,6 +53,7 @@ export interface ParentListItemCardProps {
   onEditItem: (item: ListItem) => void;
   onAddSubtasks: (item: ListItem) => void;
   onAdjustParent: (item: ListItem) => void;
+  onCopyItem?: (item: ListItem) => void;
   onDeleteItem: (item: ListItem) => void;
   dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
 }
@@ -80,6 +82,7 @@ export function ParentListItemCard({
   onEditItem,
   onAddSubtasks,
   onAdjustParent,
+  onCopyItem,
   onDeleteItem,
   dragHandleProps,
 }: ParentListItemCardProps) {
@@ -403,6 +406,15 @@ export function ParentListItemCard({
                   <FolderTree className="w-3.5 h-3.5 text-[#FFB77D]" />
                   <span>Adjust Parent</span>
                 </DropdownMenu.Item>
+                {onCopyItem && !isLocked && (
+                  <DropdownMenu.Item
+                    onClick={() => onCopyItem(item)}
+                    className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#38BDF8] rounded-lg cursor-pointer outline-none transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>Copy to...</span>
+                  </DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item
                   onClick={() => onEditItem(item)}
                   className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#E3E1EC] hover:bg-[#252529] hover:text-[#C5C0FF] rounded-lg cursor-pointer outline-none transition-colors"
