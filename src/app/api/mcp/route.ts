@@ -13,6 +13,7 @@ import {
   mcpDeleteTasks,
   mcpGetNextAlarm,
   mcpGetTaskDetails,
+  mcpListAlarmTones,
   mcpListTasks,
   mcpReactivateTasksForToday,
   mcpSnoozeTask,
@@ -100,6 +101,17 @@ const MCP_TOOLS = [
     name: "get_next_alarm",
     description:
       "Get the next upcoming task alarm in IST (Asia/Kolkata), including task name, trigger time, alarm tone, remaining countdown, and up to 4 following alarms.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_alarm_tones",
+    description:
+      "List available alarm tones synced from the user's phone (e.g., Default Alarm Tone, None/Silent, custom tones like loudest_alarm.mp3 or mixkit-facility-alarm-sound-999).",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: "object",
@@ -329,6 +341,10 @@ async function handleToolCall(
 
       case "get_next_alarm":
         result = await mcpGetNextAlarm(userCode);
+        break;
+
+      case "list_alarm_tones":
+        result = await mcpListAlarmTones(userCode);
         break;
 
       case "get_task_details":

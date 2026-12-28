@@ -100,6 +100,19 @@ interface TaskStoreState {
 
 const TASK_IMAGES_MARKER = "\n__IMAGES__:";
 
+function triggerPhoneWakeup(
+  userCode: string,
+  action: "SYNC_AND_SCHEDULE" | "DELETE_TASK" | "SYNC",
+  task?: Partial<Task> & { id?: string }
+) {
+  if (typeof window === "undefined" || !userCode) return;
+  fetch("/api/fcm/wake", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userCode, action, task }),
+  }).catch(() => {});
+}
+
 function parseTaskNotesAndImages(rawNotes: string | null | undefined): { notes: string | null; images: string[] } {
   if (!rawNotes) return { notes: null, images: [] };
   const idx = rawNotes.indexOf(TASK_IMAGES_MARKER);
@@ -433,6 +446,8 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       const { error } = await supabase.from("tasks").insert(dto);
       if (error) {
         console.error("Failed to insert task:", error);
+      } else {
+        triggerPhoneWakeup(userCode, "SYNC_AND_SCHEDULE", newTask);
       }
       return newTask;
     } catch (e) {
@@ -500,6 +515,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
           supabase.from("tasks").update(taskToDto(t, userCode)).eq("id", t.id)
         )
       );
+      triggerPhoneWakeup(
+        userCode,
+        "SYNC_AND_SCHEDULE",
+        touched.length === 1 ? touched[0] : undefined
+      );
     }
   },
 
@@ -538,6 +558,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     try {
       const dto = taskToDto(updated, userCode);
       await supabase.from("tasks").update(dto).eq("id", taskId);
+      triggerPhoneWakeup(userCode, "SYNC_AND_SCHEDULE", updated);
     } catch (err) {
       console.error("Failed to update task", err);
     }
@@ -676,6 +697,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     await Promise.all(
       changed.map((t) => supabase.from("tasks").update(taskToDto(t, userCode)).eq("id", t.id))
     );
+    triggerPhoneWakeup(
+      userCode,
+      "SYNC_AND_SCHEDULE",
+      changed.find((c) => c.id === taskId)
+    );
   },
 
   deleteTask: async (userCode: string, taskId: string, cascade: boolean) => {
@@ -727,6 +753,11 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     for (const o of toOrphan) {
       await supabase.from("tasks").update({ parent_id: o.parentId }).eq("id", o.id);
     }
+    triggerPhoneWakeup(
+      userCode,
+      toDeleteIds.length === 1 ? "DELETE_TASK" : "SYNC_AND_SCHEDULE",
+      toDeleteIds.length === 1 ? { id: toDeleteIds[0] } : undefined
+    );
   },
 
   batchDeleteTasks: async (userCode: string, taskIds: string[]) => {
@@ -763,6 +794,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     for (const id of Array.from(deleteSet)) {
       await supabase.from("tasks").delete().eq("id", id);
     }
+    triggerPhoneWakeup(userCode, "SYNC_AND_SCHEDULE");
   },
 
   batchCompleteTasks: async (userCode: string, taskIds: string[]) => {
@@ -816,6 +848,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         .update({ is_completed: true, completed_at: now, section: "COMPLETED", updated_at: now })
         .eq("id", id);
     }
+    triggerPhoneWakeup(userCode, "SYNC_AND_SCHEDULE");
   },
 
   adjustParent: async (
@@ -894,6 +927,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
     // Try updating snooze_until_millis
     try {
       await supabase.from("tasks").update({ snooze_until_millis: snoozeUntil, updated_at: Date.now() }).eq("id", taskId);
+      triggerPhoneWakeup(userCode, "SYNC_AND_SCHEDULE", updated);
     } catch {
       // Ignored if column not in schema
     }

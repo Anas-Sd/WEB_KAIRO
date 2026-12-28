@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Priority, RepeatType, Task, TaskDto, TaskSection } from "@/types";
 import { getServerSupabase } from "@/lib/mcpOAuth";
+import { dispatchAndroidAlarmWakeup } from "@/lib/mcpFcm";
 import {
   addIstDays,
   calculateNextRepeatDueDateIst,
@@ -206,6 +207,146 @@ export async function loadUserTasksAndSnapshots(userCode: string): Promise<{
   return {
     tasks: all.filter((t) => !t.id.startsWith("snapshot_")),
     snapshots: all.filter((t) => t.id.startsWith("snapshot_")),
+  };
+}
+
+export interface AvailableAlarmTone {
+  title: string;
+  subtitle: string;
+  uriString: string | null;
+}
+
+export async function loadAvailableAlarmTones(
+  userCode: string,
+  existingTasks?: Task[]
+): Promise<AvailableAlarmTone[]> {
+  const tones: AvailableAlarmTone[] = [
+    { title: "Default Alarm Tone", subtitle: "System default alarm", uriString: null },
+    { title: "None", subtitle: "Silent", uriString: "NONE" },
+  ];
+  const seenTitles = new Set<string>(tones.map((t) => t.title.toLowerCase()));
+  const seenUris = new Set<string>();
+
+  const db = getServerSupabase();
+  const { data: sysRow } = await db
+    .from("tasks")
+    .select("notes")
+    .eq("id", `sys_kairo_tones_${userCode}`)
+    .eq("user_code", userCode)
+    .maybeSingle();
+
+  if (sysRow?.notes) {
+    try {
+      const parsed = JSON.parse(sysRow.notes) as Array<{
+        title?: string;
+        subtitle?: string;
+        uriString?: string;
+      }>;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const title = item.title?.trim();
+          const uri = item.uriString?.trim() || null;
+          if (!title) continue;
+          const lower = title.toLowerCase();
+          if (!seenTitles.has(lower) || (uri && !seenUris.has(uri))) {
+            seenTitles.add(lower);
+            if (uri) seenUris.add(uri);
+            tones.push({
+              title,
+              subtitle: item.subtitle?.trim() || "Custom Audio",
+              uriString: uri,
+            });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  for (const t of existingTasks || []) {
+    const title = t.alarmToneTitle?.trim();
+    const uri = t.alarmToneUri?.trim() || null;
+    if (!title || !uri || uri === "NONE") continue;
+    if (!seenTitles.has(title.toLowerCase()) && !seenUris.has(uri)) {
+      seenTitles.add(title.toLowerCase());
+      seenUris.add(uri);
+      tones.push({ title, subtitle: "Used in task", uriString: uri });
+    }
+  }
+
+  return tones;
+}
+
+function normalizeToneToken(value: string): string {
+  return value.toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export async function resolveAlarmTone(
+  userCode: string,
+  requestedTone?: string | null,
+  existingTasks?: Task[]
+): Promise<{ title: string; uri: string | null }> {
+  const raw = requestedTone?.trim();
+  if (!raw) {
+    return { title: "Default Alarm Tone", uri: null };
+  }
+  const lower = raw.toLowerCase();
+  if (lower === "default" || lower === "default alarm tone" || lower === "system default") {
+    return { title: "Default Alarm Tone", uri: null };
+  }
+  if (lower === "none" || lower === "silent" || lower === "mute") {
+    return { title: "None", uri: "NONE" };
+  }
+
+  const available = await loadAvailableAlarmTones(userCode, existingTasks);
+  const reqNorm = normalizeToneToken(raw);
+
+  // 1. Exact title match
+  for (const t of available) {
+    if (t.title.toLowerCase() === lower || normalizeToneToken(t.title) === reqNorm) {
+      return { title: t.title, uri: t.uriString };
+    }
+  }
+
+  // 2. Substring / token overlap match (e.g. "Loudest Alarm" -> "loudest_alarm.mp3")
+  const reqWords = reqNorm.split(" ").filter(Boolean);
+  let bestTone: AvailableAlarmTone | null = null;
+  let bestScore = 0;
+  for (const t of available) {
+    if (!t.uriString) continue;
+    const candNorm = normalizeToneToken(t.title);
+    if (candNorm.includes(reqNorm) || reqNorm.includes(candNorm)) {
+      return { title: t.title, uri: t.uriString };
+    }
+    const candWords = new Set(candNorm.split(" ").filter(Boolean));
+    let overlap = 0;
+    for (const w of reqWords) {
+      if (candWords.has(w)) overlap++;
+    }
+    const score = reqWords.length > 0 ? overlap / reqWords.length : 0;
+    if (score > bestScore) {
+      bestScore = score;
+      bestTone = t;
+    }
+  }
+
+  if (bestTone && bestScore >= 0.5) {
+    return { title: bestTone.title, uri: bestTone.uriString };
+  }
+
+  return { title: raw, uri: null };
+}
+
+export async function mcpListAlarmTones(userCode: string) {
+  const { tasks } = await loadUserTasksAndSnapshots(userCode);
+  const tones = await loadAvailableAlarmTones(userCode, tasks);
+  return {
+    ok: true,
+    totalTones: tones.length,
+    tones: tones.map((t) => ({
+      title: t.title,
+      subtitle: t.subtitle,
+      hasCustomUri: !!t.uriString && t.uriString !== "NONE",
+    })),
   };
 }
 
@@ -637,6 +778,7 @@ export async function mcpCreateTask(
 
   const { tasks } = await loadUserTasksAndSnapshots(userCode);
   const section = determineTaskSectionIst(dueDate, dueDateMillis, now);
+  const resolvedTone = await resolveAlarmTone(userCode, args.alarm_tone_title, tasks);
 
   const newTask: Task = {
     id: crypto.randomUUID(),
@@ -655,8 +797,8 @@ export async function mcpCreateTask(
     createdAt: now,
     updatedAt: now,
     completedAt: null,
-    alarmToneUri: null,
-    alarmToneTitle: args.alarm_tone_title?.trim() || "Default Alarm Tone",
+    alarmToneUri: resolvedTone.uri,
+    alarmToneTitle: resolvedTone.title,
     repeatType,
     repeatDays: args.repeat_days?.trim() || null,
     repeatDates: args.repeat_dates?.trim() || null,
@@ -675,10 +817,16 @@ export async function mcpCreateTask(
     throw new Error(`Failed to create task: ${error.message}`);
   }
 
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: "SYNC_AND_SCHEDULE",
+    task: newTask,
+  });
+
   return {
     ok: true,
     message: `Task "${newTask.title}" scheduled for ${dueDate} at ${parsedTime.display12h} IST.`,
     task: serializeTaskSummary(newTask, now),
+    phoneWakeup,
   };
 }
 
@@ -760,6 +908,11 @@ export async function mcpUpdateTask(
   const isCompleted = reopened ? false : existing.isCompleted;
   const completedAt = reopened ? null : existing.completedAt;
 
+  const resolvedTone =
+    args.alarm_tone_title !== undefined
+      ? await resolveAlarmTone(userCode, args.alarm_tone_title, tasks)
+      : { title: existing.alarmToneTitle || "Default Alarm Tone", uri: existing.alarmToneUri };
+
   const updated: Task = {
     ...existing,
     title: args.title?.trim() || existing.title,
@@ -771,7 +924,8 @@ export async function mcpUpdateTask(
     repeatType,
     repeatDays: args.repeat_days !== undefined ? args.repeat_days : existing.repeatDays,
     repeatDates: args.repeat_dates !== undefined ? args.repeat_dates : existing.repeatDates,
-    alarmToneTitle: args.alarm_tone_title?.trim() || existing.alarmToneTitle,
+    alarmToneTitle: resolvedTone.title,
+    alarmToneUri: resolvedTone.uri,
     location: args.location !== undefined ? args.location : existing.location,
     isCompleted,
     completedAt,
@@ -796,10 +950,16 @@ export async function mcpUpdateTask(
     await updateSnoozeOverrides(userCode, { [existing.id]: null });
   }
 
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: "SYNC_AND_SCHEDULE",
+    task: updated,
+  });
+
   return {
     ok: true,
     message: `Updated "${updated.title}".`,
     task: serializeTaskSummary(updated, now),
+    phoneWakeup,
   };
 }
 
@@ -988,11 +1148,19 @@ export async function mcpToggleTasksCompletion(
     })
   );
 
+  const firstModified =
+    summaryResults.length === 1 ? byId.get(summaryResults[0].id) : undefined;
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: "SYNC_AND_SCHEDULE",
+    task: firstModified,
+  });
+
   return {
     ok: true,
     updatedCount: summaryResults.length,
     results: summaryResults,
     notFound,
+    phoneWakeup,
   };
 }
 
@@ -1071,11 +1239,29 @@ export async function mcpReactivateTasksForToday(
     await updateSnoozeOverrides(userCode, reactivateClearSnoozes);
   }
 
+  const singleReactivatedTask =
+    reactivated.length === 1
+      ? {
+          ...matched[0],
+          dueDate: reactivated[0].dueDate,
+          dueDateMillis: todayStart,
+          section: "TODAY" as const,
+          snoozeUntilMillis: null,
+          isCompleted: false,
+          completedAt: null,
+        }
+      : undefined;
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: "SYNC_AND_SCHEDULE",
+    task: singleReactivatedTask,
+  });
+
   return {
     ok: true,
     reactivatedCount: reactivated.length,
     tasks: reactivated,
     notFound,
+    phoneWakeup,
   };
 }
 
@@ -1136,12 +1322,18 @@ export async function mcpSnoozeTask(
     }
   }
 
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: "SYNC_AND_SCHEDULE",
+    task: { ...target, snoozeUntilMillis },
+  });
+
   return {
     ok: true,
     taskId: target.id,
     title: target.title,
     snoozedUntilIst: formatIstDateTime(snoozeUntilMillis),
     remainingTime: formatRemainingTimeIst(snoozeUntilMillis, now),
+    phoneWakeup,
   };
 }
 
@@ -1207,10 +1399,16 @@ export async function mcpDeleteTasks(
     await updateSnoozeOverrides(userCode, clearDeletedSnoozes);
   }
 
+  const phoneWakeup = await dispatchAndroidAlarmWakeup(userCode, {
+    action: deleteIds.size === 1 ? "DELETE_TASK" : "SYNC_AND_SCHEDULE",
+    task: deleteIds.size === 1 ? { id: Array.from(deleteIds)[0] } : undefined,
+  });
+
   return {
     ok: true,
     deletedCount: deleteIds.size,
     deletedTasks: matched.map((t) => ({ id: t.id, title: t.title })),
     notFound,
+    phoneWakeup,
   };
 }
